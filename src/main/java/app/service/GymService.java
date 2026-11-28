@@ -1,5 +1,8 @@
 package app.service;
 
+import java.util.List;
+import java.util.UUID;
+
 import app.domain.Client;
 import app.domain.Trainer;
 import app.exception.BusinessRuleException;
@@ -7,140 +10,118 @@ import app.exception.NotFoundException;
 import app.repository.InMemoryGymRepository;
 import app.validation.GymValidator;
 
-import java.util.List;
-import java.util.Set;
-import java.util.UUID;
-import java.util.stream.Collectors;
-
 public class GymService {
     private final InMemoryGymRepository repository = new InMemoryGymRepository();
 
-    public synchronized Trainer createTrainer(Trainer trainer) {
+    public Trainer createTrainer(Trainer trainer) {
         GymValidator.validateTrainer(trainer);
 
         String id = UUID.randomUUID().toString();
-        trainer.setId(id);
-        trainer.setActiveBookings(0);
-
-        repository.saveTrainer(copyTrainer(trainer));
-        return copyTrainer(trainer);
+        Trainer stored = new Trainer(id, trainer.getName(), trainer.getSpecialty(), trainer.getMaxCapacity());
+        repository.saveTrainer(stored);
+        return toTrainerSnapshot(stored);
     }
 
-    public synchronized Trainer getTrainer(String id) {
-        return copyTrainer(findTrainer(id));
+    public Trainer getTrainer(String id) {
+        return toTrainerSnapshot(findTrainer(id));
     }
 
-    public synchronized List<Trainer> getTrainers(String specialty) {
+    public List<Trainer> getTrainers(String specialty) {
         return repository.findAllTrainers().stream()
-                .filter(trainer -> specialty == null
+                .filter(trainer -> specialty == null || specialty.isBlank()
                         || specialty.equalsIgnoreCase(trainer.getSpecialty()))
-                .map(GymService::copyTrainer)
-                .collect(Collectors.toList());
+                .map(this::toTrainerSnapshot)
+                .toList();
     }
 
-    public synchronized Trainer updateTrainer(String id, Trainer updated) {
+    public Trainer updateTrainer(String id, Trainer updated) {
         GymValidator.validateTrainer(updated);
         Trainer existing = findTrainer(id);
 
-        if (updated.getMaxCapacity() < existing.getActiveBookings()) {
+        int activeBookings = repository.countBookingsForTrainer(id);
+        if (updated.getMaxCapacity() < activeBookings) {
             throw new BusinessRuleException("Новая вместимость (" + updated.getMaxCapacity()
-                    + ") не может быть меньше текущего числа записей ("
-                    + existing.getActiveBookings() + ")");
+                    + ") не может быть меньше текущего числа записей (" + activeBookings + ")");
         }
 
         existing.setName(updated.getName());
         existing.setSpecialty(updated.getSpecialty());
         existing.setMaxCapacity(updated.getMaxCapacity());
-        return copyTrainer(existing);
+        return toTrainerSnapshot(existing);
     }
 
-    public synchronized void deleteTrainer(String id) {
+    public void deleteTrainer(String id) {
         if (repository.removeTrainer(id) == null) {
             throw new NotFoundException("Тренер не найден");
         }
-
-        for (String clientId : repository.removeTrainerFromBookings(id)) {
-            Client client = repository.findClient(clientId);
-            if (client != null) {
-                client.setActiveBookings(client.getActiveBookings() - 1);
-            }
-        }
+        repository.removeTrainerFromBookings(id);
     }
 
-    public synchronized Client createClient(Client client) {
+    public Client createClient(Client client) {
         GymValidator.validateClient(client);
 
         String id = UUID.randomUUID().toString();
-        client.setId(id);
-        client.setActiveBookings(0);
-
-        repository.saveClient(copyClient(client));
-        return copyClient(client);
+        Client stored = new Client(id, client.getName(), client.getType());
+        repository.saveClient(stored);
+        return toClientSnapshot(stored);
     }
 
-    public synchronized Client getClient(String id) {
-        return copyClient(findClient(id));
+    public Client getClient(String id) {
+        return toClientSnapshot(findClient(id));
     }
 
-    public synchronized List<Client> getClients(String type) {
+    public List<Client> getClients(String type) {
         return repository.findAllClients().stream()
-                .filter(client -> type == null
+                .filter(client -> type == null || type.isBlank()
                         || type.equalsIgnoreCase(client.getType().name()))
-                .map(GymService::copyClient)
-                .collect(Collectors.toList());
+                .map(this::toClientSnapshot)
+                .toList();
     }
 
-    public synchronized Client updateClient(String id, Client updated) {
+    public Client updateClient(String id, Client updated) {
         GymValidator.validateClient(updated);
         Client existing = findClient(id);
 
+        int activeBookings = repository.countBookingsForClient(id);
         int newLimit = updated.getType().getLimit();
-        if (existing.getActiveBookings() > newLimit) {
+        if (activeBookings > newLimit) {
             throw new BusinessRuleException("Смена абонемента на " + updated.getType()
-                    + " невозможна: у клиента уже " + existing.getActiveBookings()
+                    + " невозможна: у клиента уже " + activeBookings
                     + " записей (лимит " + newLimit + ")");
         }
 
         existing.setName(updated.getName());
         existing.setType(updated.getType());
-        return copyClient(existing);
+        return toClientSnapshot(existing);
     }
 
-    public synchronized void deleteClient(String id) {
+    public void deleteClient(String id) {
         if (repository.removeClient(id) == null) {
             throw new NotFoundException("Клиент не найден");
         }
-
-        Set<String> clientBookings = repository.removeBookingsForClient(id);
-        if (clientBookings != null) {
-            for (String trainerId : clientBookings) {
-                Trainer trainer = repository.findTrainer(trainerId);
-                if (trainer != null) {
-                    trainer.setActiveBookings(trainer.getActiveBookings() - 1);
-                }
-            }
-        }
+        repository.removeBookingsForClient(id);
     }
 
-    public synchronized void bookSession(String clientId, String trainerId) {
+    public void bookSession(String clientId, String trainerId) {
         Client client = findClient(clientId);
         Trainer trainer = findTrainer(trainerId);
-        Set<String> clientBookings = repository.bookingsForClient(clientId);
 
-        if (clientBookings.contains(trainerId)) {
+        if (repository.hasBooking(clientId, trainerId)) {
             throw new BusinessRuleException("Клиент уже записан к этому тренеру");
         }
-        if (trainer.getActiveBookings() >= trainer.getMaxCapacity()) {
+
+        int trainerBookings = repository.countBookingsForTrainer(trainerId);
+        if (trainerBookings >= trainer.getMaxCapacity()) {
             throw new BusinessRuleException("У тренера нет свободных мест");
         }
-        if (client.getActiveBookings() >= client.getType().getLimit()) {
+
+        int clientBookings = repository.countBookingsForClient(clientId);
+        if (clientBookings >= client.getType().getLimit()) {
             throw new BusinessRuleException(
                     "Исчерпан лимит записей по абонементу " + client.getType());
         }
 
-        clientBookings.add(trainerId);
-        client.setActiveBookings(client.getActiveBookings() + 1);
-        trainer.setActiveBookings(trainer.getActiveBookings() + 1);
+        repository.addBooking(clientId, trainerId);
     }
 
     private Trainer findTrainer(String id) {
@@ -159,19 +140,19 @@ public class GymService {
         return client;
     }
 
-    private static Trainer copyTrainer(Trainer trainer) {
-        Trainer copy = new Trainer(
+    private Trainer toTrainerSnapshot(Trainer trainer) {
+        Trainer snapshot = new Trainer(
                 trainer.getId(),
                 trainer.getName(),
                 trainer.getSpecialty(),
                 trainer.getMaxCapacity());
-        copy.setActiveBookings(trainer.getActiveBookings());
-        return copy;
+        snapshot.setActiveBookings(repository.countBookingsForTrainer(trainer.getId()));
+        return snapshot;
     }
 
-    private static Client copyClient(Client client) {
-        Client copy = new Client(client.getId(), client.getName(), client.getType());
-        copy.setActiveBookings(client.getActiveBookings());
-        return copy;
+    private Client toClientSnapshot(Client client) {
+        Client snapshot = new Client(client.getId(), client.getName(), client.getType());
+        snapshot.setActiveBookings(repository.countBookingsForClient(client.getId()));
+        return snapshot;
     }
 }

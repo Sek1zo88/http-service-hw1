@@ -17,42 +17,75 @@ public class ClientHandler extends BaseHandler {
     @Override
     protected void handleRequest(HttpExchange exchange) throws Exception {
         String method = exchange.getRequestMethod();
-        String path = exchange.getRequestURI().getPath();
-        String[] parts = path.split("/");
+        String[] parts = exchange.getRequestURI().getPath().split("/", -1);
 
-        if (method.equals("POST") && parts.length == 2) {
-            Client client = parseBody(exchange, Client.class);
-            Client created = gymService.createClient(client);
-            sendJson(exchange, 201, created);
-            
-        } else if (method.equals("GET") && parts.length == 2) {
-            Map<String, String> params = parseQuery(exchange.getRequestURI().getQuery());
-            sendJson(exchange, 200, gymService.getClients(params.get("type")));
-            
-        } else if (method.equals("GET") && parts.length == 3) {
-            sendJson(exchange, 200, gymService.getClient(parts[2]));
-            
-        } else if (method.equals("PUT") && parts.length == 3) {
-            Client client = parseBody(exchange, Client.class);
-            Client updated = gymService.updateClient(parts[2], client);
-            sendJson(exchange, 200, updated);
-            
-        } else if (method.equals("DELETE") && parts.length == 3) {
-            gymService.deleteClient(parts[2]);
-            exchange.sendResponseHeaders(204, -1);
-            
-        } else if (method.equals("POST") && parts.length == 4 && parts[3].equals("book")) {
-            Map<String, String> params = parseQuery(exchange.getRequestURI().getQuery());
-            String trainerId = params.get("trainerId");
-            if (trainerId == null || trainerId.trim().isEmpty()) {
-                throw new IllegalArgumentException("Параметр trainerId обязателен");
-            }
-            gymService.bookSession(parts[2], trainerId);
-            sendJson(exchange, 200, Map.of("message", "Успешно записан на тренировку"));
-            
-        } else {
-            exchange.getResponseHeaders().add("Allow", "GET, POST, PUT, DELETE");
-            sendError(exchange, 405, "Метод не поддерживается");
+        if (parts.length < 2 || !"clients".equals(parts[1])) {
+            sendError(exchange, 404, "Ресурс не найден");
+            return;
         }
+
+        if (parts.length == 2) {
+            handleCollection(exchange, method);
+            return;
+        }
+
+        if (parts.length == 3 && !parts[2].isBlank()) {
+            handleItem(exchange, method, parts[2]);
+            return;
+        }
+
+        if (parts.length == 4 && !parts[2].isBlank() && "book".equals(parts[3])) {
+            handleBooking(exchange, method, parts[2]);
+            return;
+        }
+
+        sendError(exchange, 404, "Ресурс не найден");
+    }
+
+    private void handleCollection(HttpExchange exchange, String method) throws Exception {
+        switch (method) {
+            case "POST" -> {
+                Client client = parseBody(exchange, Client.class);
+                Client created = gymService.createClient(client);
+                sendJson(exchange, 201, created);
+            }
+            case "GET" -> {
+                Map<String, String> params = parseQuery(exchange.getRequestURI().getRawQuery());
+                sendJson(exchange, 200, gymService.getClients(params.get("type")));
+            }
+            default -> sendMethodNotAllowed(exchange, "GET, POST");
+        }
+    }
+
+    private void handleItem(HttpExchange exchange, String method, String id) throws Exception {
+        switch (method) {
+            case "GET" -> sendJson(exchange, 200, gymService.getClient(id));
+            case "PUT" -> {
+                Client client = parseBody(exchange, Client.class);
+                Client updated = gymService.updateClient(id, client);
+                sendJson(exchange, 200, updated);
+            }
+            case "DELETE" -> {
+                gymService.deleteClient(id);
+                sendNoContent(exchange);
+            }
+            default -> sendMethodNotAllowed(exchange, "GET, PUT, DELETE");
+        }
+    }
+
+    private void handleBooking(HttpExchange exchange, String method, String clientId) throws Exception {
+        if (!"POST".equals(method)) {
+            sendMethodNotAllowed(exchange, "POST");
+            return;
+        }
+
+        Map<String, String> params = parseQuery(exchange.getRequestURI().getRawQuery());
+        String trainerId = params.get("trainerId");
+        if (trainerId == null || trainerId.isBlank()) {
+            throw new IllegalArgumentException("Параметр trainerId обязателен");
+        }
+
+        gymService.bookSession(clientId, trainerId);
+        sendJson(exchange, 200, Map.of("message", "Успешно записан на тренировку"));
     }
 }

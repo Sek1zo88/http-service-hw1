@@ -1,10 +1,8 @@
 package app.repository;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -49,21 +47,35 @@ public final class InMemoryGymRepository {
         return clients.remove(id);
     }
 
-    public Set<String> bookingsForClient(String clientId) {
-        return bookings.computeIfAbsent(clientId, ignored -> new HashSet<>());
+    public boolean hasBooking(String clientId, String trainerId) {
+        return bookings.getOrDefault(clientId, Set.of()).contains(trainerId);
     }
 
-    public Set<String> removeBookingsForClient(String clientId) {
-        return bookings.remove(clientId);
+    public void addBooking(String clientId, String trainerId) {
+        bookings.computeIfAbsent(clientId, ignored -> new HashSet<>()).add(trainerId);
     }
 
-    public List<String> removeTrainerFromBookings(String trainerId) {
-        List<String> affectedClientIds = new ArrayList<>();
-        for (Map.Entry<String, Set<String>> entry : bookings.entrySet()) {
-            if (entry.getValue().remove(trainerId)) {
-                affectedClientIds.add(entry.getKey());
+    public int countBookingsForClient(String clientId) {
+        return bookings.getOrDefault(clientId, Set.of()).size();
+    }
+
+    public int countBookingsForTrainer(String trainerId) {
+        int count = 0;
+        for (Set<String> trainerIds : bookings.values()) {
+            if (trainerIds.contains(trainerId)) {
+                count++;
             }
         }
-        return affectedClientIds;
+        return count;
+    }
+
+    public void removeBookingsForClient(String clientId) {
+        bookings.remove(clientId);
+    }
+
+    public void removeTrainerFromBookings(String trainerId) {
+        for (Set<String> trainerIds : bookings.values()) {
+            trainerIds.remove(trainerId);
+        }
     }
 }

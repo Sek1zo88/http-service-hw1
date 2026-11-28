@@ -163,3 +163,20 @@ echo "======================================================================"
 curl -i -w "\n\n" -X POST http://localhost:8080/trainers \
   -H "Content-Type: application/json" \
   -d '{"name": "Сломанный JSON", "maxCapacity": }'
+
+  echo "======================================================================"
+echo "=== 24. ПРОВЕРКА РОУТИНГА: Префиксные пути /trainersx и /clientsx (ОШИБКА 404) ==="
+echo "======================================================================"
+curl -i -w "\n\n" "http://localhost:8080/trainersx"
+curl -i -w "\n\n" "http://localhost:8080/clientsx"
+
+echo "======================================================================"
+echo "=== 25. ПРОВЕРКА ЛИМИТА ТЕЛА: Запрос больше 64 КБ (ОШИБКА 413) ==="
+echo "======================================================================"
+{
+  printf '{"name":"'
+  head -c 70000 /dev/zero | tr '\0' 'a'
+  printf '","specialty":"Crossfit","maxCapacity":1}'
+} | curl -i -w "\n\n" -X POST http://localhost:8080/trainers \
+  -H "Content-Type: application/json" \
+  --data-binary @-
