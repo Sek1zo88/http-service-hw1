@@ -1,6 +1,6 @@
 package app.api;
 
-import app.domain.Client;
+import app.domain.ClientDetails;
 import app.domain.ClientType;
 
 public record ClientResponse(
@@ -9,11 +9,11 @@ public record ClientResponse(
         ClientType type,
         int activeBookings) {
 
-    public static ClientResponse from(Client client) {
+    public static ClientResponse from(ClientDetails client) {
         return new ClientResponse(
-                client.getId(),
-                client.getName(),
-                client.getType(),
-                client.getActiveBookings());
+                client.id(),
+                client.name(),
+                client.type(),
+                client.activeBookings());
     }
 }

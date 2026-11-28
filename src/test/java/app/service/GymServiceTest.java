@@ -1,9 +1,12 @@
 package app.service;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -12,202 +15,206 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import app.domain.Client;
+import app.domain.ClientDetails;
 import app.domain.ClientType;
 import app.domain.Trainer;
+import app.domain.TrainerDetails;
 import app.exception.BusinessRuleException;
 import app.exception.NotFoundException;
 import app.repository.InMemoryGymRepository;
 
 class GymServiceTest {
+    private InMemoryGymRepository repository;
     private GymService service;
 
     @BeforeEach
     void setUp() {
-        service = new GymService(new InMemoryGymRepository());
+        repository = new InMemoryGymRepository();
+        service = new GymService(repository);
     }
 
     @Test
     void createsReadsAndUpdatesTrainer() {
-        Trainer created = service.createTrainer(
+        TrainerDetails created = service.createTrainer(
                 new Trainer(null, "Анна", "Yoga", 3));
 
-        Trainer updated = service.updateTrainer(created.getId(),
+        TrainerDetails updated = service.updateTrainer(created.id(),
                 new Trainer(null, "Анна Петрова", "Crossfit", 4));
 
-        assertEquals(created.getId(), updated.getId());
-        assertEquals("Анна Петрова", service.getTrainer(created.getId()).getName());
-        assertEquals("Crossfit", service.getTrainer(created.getId()).getSpecialty());
-        assertEquals(4, service.getTrainer(created.getId()).getMaxCapacity());
-        assertEquals(0, service.getTrainer(created.getId()).getActiveBookings());
+        assertEquals(created.id(), updated.id());
+        assertEquals("Анна Петрова", service.getTrainer(created.id()).name());
+        assertEquals("Crossfit", service.getTrainer(created.id()).specialty());
+        assertEquals(4, service.getTrainer(created.id()).maxCapacity());
+        assertEquals(0, service.getTrainer(created.id()).activeBookings());
     }
 
     @Test
     void createsReadsAndUpdatesClient() {
-        Client created = service.createClient(
+        ClientDetails created = service.createClient(
                 new Client(null, "Иван", ClientType.BASIC));
 
-        Client updated = service.updateClient(created.getId(),
+        ClientDetails updated = service.updateClient(created.id(),
                 new Client(null, "Иван Петров", ClientType.PREMIUM));
 
-        assertEquals(created.getId(), updated.getId());
-        assertEquals("Иван Петров", service.getClient(created.getId()).getName());
-        assertEquals(ClientType.PREMIUM, service.getClient(created.getId()).getType());
-        assertEquals(0, service.getClient(created.getId()).getActiveBookings());
+        assertEquals(created.id(), updated.id());
+        assertEquals("Иван Петров", service.getClient(created.id()).name());
+        assertEquals(ClientType.PREMIUM, service.getClient(created.id()).type());
+        assertEquals(0, service.getClient(created.id()).activeBookings());
     }
 
     @Test
     void bookingChangesClientAndTrainerState() {
-        Trainer trainer = createTrainer("Тренер", "Yoga", 1);
-        Client client = createClient("Клиент", ClientType.BASIC);
+        TrainerDetails trainer = createTrainer("Тренер", "Yoga", 1);
+        ClientDetails client = createClient("Клиент", ClientType.BASIC);
 
-        service.bookSession(client.getId(), trainer.getId());
+        service.bookSession(client.id(), trainer.id());
 
-        assertEquals(1, service.getClient(client.getId()).getActiveBookings());
-        assertEquals(1, service.getTrainer(trainer.getId()).getActiveBookings());
+        assertEquals(1, service.getClient(client.id()).activeBookings());
+        assertEquals(1, service.getTrainer(trainer.id()).activeBookings());
     }
 
     @Test
     void rejectsDuplicateBooking() {
-        Trainer trainer = createTrainer("Тренер", "Yoga", 2);
-        Client client = createClient("Клиент", ClientType.PREMIUM);
-        service.bookSession(client.getId(), trainer.getId());
+        TrainerDetails trainer = createTrainer("Тренер", "Yoga", 2);
+        ClientDetails client = createClient("Клиент", ClientType.PREMIUM);
+        service.bookSession(client.id(), trainer.id());
 
         assertThrows(BusinessRuleException.class,
-                () -> service.bookSession(client.getId(), trainer.getId()));
-        assertEquals(1, service.getClient(client.getId()).getActiveBookings());
-        assertEquals(1, service.getTrainer(trainer.getId()).getActiveBookings());
+                () -> service.bookSession(client.id(), trainer.id()));
+        assertEquals(1, service.getClient(client.id()).activeBookings());
+        assertEquals(1, service.getTrainer(trainer.id()).activeBookings());
     }
 
     @Test
     void rejectsBookingWhenTrainerCapacityReached() {
-        Trainer trainer = createTrainer("Тренер", "Yoga", 1);
-        Client first = createClient("Первый", ClientType.BASIC);
-        Client second = createClient("Второй", ClientType.BASIC);
-        service.bookSession(first.getId(), trainer.getId());
+        TrainerDetails trainer = createTrainer("Тренер", "Yoga", 1);
+        ClientDetails first = createClient("Первый", ClientType.BASIC);
+        ClientDetails second = createClient("Второй", ClientType.BASIC);
+        service.bookSession(first.id(), trainer.id());
 
         assertThrows(BusinessRuleException.class,
-                () -> service.bookSession(second.getId(), trainer.getId()));
-        assertEquals(0, service.getClient(second.getId()).getActiveBookings());
-        assertEquals(1, service.getTrainer(trainer.getId()).getActiveBookings());
+                () -> service.bookSession(second.id(), trainer.id()));
+        assertEquals(0, service.getClient(second.id()).activeBookings());
+        assertEquals(1, service.getTrainer(trainer.id()).activeBookings());
     }
 
     @Test
     void rejectsBookingWhenClientLimitReached() {
-        Trainer first = createTrainer("Первый", "Yoga", 1);
-        Trainer second = createTrainer("Второй", "Boxing", 1);
-        Client client = createClient("Клиент", ClientType.BASIC);
-        service.bookSession(client.getId(), first.getId());
+        TrainerDetails first = createTrainer("Первый", "Yoga", 1);
+        TrainerDetails second = createTrainer("Второй", "Boxing", 1);
+        ClientDetails client = createClient("Клиент", ClientType.BASIC);
+        service.bookSession(client.id(), first.id());
 
         assertThrows(BusinessRuleException.class,
-                () -> service.bookSession(client.getId(), second.getId()));
-        assertEquals(1, service.getClient(client.getId()).getActiveBookings());
-        assertEquals(0, service.getTrainer(second.getId()).getActiveBookings());
+                () -> service.bookSession(client.id(), second.id()));
+        assertEquals(1, service.getClient(client.id()).activeBookings());
+        assertEquals(0, service.getTrainer(second.id()).activeBookings());
     }
 
     @Test
     void allowsPremiumClientUpToFiveBookingsAndRejectsSixth() {
-        Client premium = createClient("Премиум", ClientType.PREMIUM);
+        ClientDetails premium = createClient("Премиум", ClientType.PREMIUM);
         for (int i = 1; i <= 5; i++) {
-            Trainer trainer = createTrainer("Тренер " + i, "Yoga", 1);
-            service.bookSession(premium.getId(), trainer.getId());
+            TrainerDetails trainer = createTrainer("Тренер " + i, "Yoga", 1);
+            service.bookSession(premium.id(), trainer.id());
         }
-        assertEquals(5, service.getClient(premium.getId()).getActiveBookings());
+        assertEquals(5, service.getClient(premium.id()).activeBookings());
 
-        Trainer sixthTrainer = createTrainer("Тренер 6", "Boxing", 1);
+        TrainerDetails sixthTrainer = createTrainer("Тренер 6", "Boxing", 1);
         assertThrows(BusinessRuleException.class,
-                () -> service.bookSession(premium.getId(), sixthTrainer.getId()));
-        assertEquals(5, service.getClient(premium.getId()).getActiveBookings());
-        assertEquals(0, service.getTrainer(sixthTrainer.getId()).getActiveBookings());
+                () -> service.bookSession(premium.id(), sixthTrainer.id()));
+        assertEquals(5, service.getClient(premium.id()).activeBookings());
+        assertEquals(0, service.getTrainer(sixthTrainer.id()).activeBookings());
     }
 
     @Test
     void rejectsTrainerCapacityBelowExistingBookings() {
-        Trainer trainer = createTrainer("Тренер", "Yoga", 2);
-        Client first = createClient("Первый", ClientType.BASIC);
-        Client second = createClient("Второй", ClientType.BASIC);
-        service.bookSession(first.getId(), trainer.getId());
-        service.bookSession(second.getId(), trainer.getId());
+        TrainerDetails trainer = createTrainer("Тренер", "Yoga", 2);
+        ClientDetails first = createClient("Первый", ClientType.BASIC);
+        ClientDetails second = createClient("Второй", ClientType.BASIC);
+        service.bookSession(first.id(), trainer.id());
+        service.bookSession(second.id(), trainer.id());
 
         assertThrows(BusinessRuleException.class, () -> service.updateTrainer(
-                trainer.getId(), new Trainer(null, "Тренер", "Yoga", 1)));
-        assertEquals(2, service.getTrainer(trainer.getId()).getMaxCapacity());
-        assertEquals(2, service.getTrainer(trainer.getId()).getActiveBookings());
+                trainer.id(), new Trainer(null, "Тренер", "Yoga", 1)));
+        assertEquals(2, service.getTrainer(trainer.id()).maxCapacity());
+        assertEquals(2, service.getTrainer(trainer.id()).activeBookings());
     }
 
     @Test
     void rejectsClientDowngradeBelowExistingBookings() {
-        Trainer first = createTrainer("Первый", "Yoga", 1);
-        Trainer second = createTrainer("Второй", "Boxing", 1);
-        Client client = createClient("Клиент", ClientType.PREMIUM);
-        service.bookSession(client.getId(), first.getId());
-        service.bookSession(client.getId(), second.getId());
+        TrainerDetails first = createTrainer("Первый", "Yoga", 1);
+        TrainerDetails second = createTrainer("Второй", "Boxing", 1);
+        ClientDetails client = createClient("Клиент", ClientType.PREMIUM);
+        service.bookSession(client.id(), first.id());
+        service.bookSession(client.id(), second.id());
 
         assertThrows(BusinessRuleException.class, () -> service.updateClient(
-                client.getId(), new Client(null, "Клиент", ClientType.BASIC)));
-        assertEquals(ClientType.PREMIUM, service.getClient(client.getId()).getType());
-        assertEquals(2, service.getClient(client.getId()).getActiveBookings());
+                client.id(), new Client(null, "Клиент", ClientType.BASIC)));
+        assertEquals(ClientType.PREMIUM, service.getClient(client.id()).type());
+        assertEquals(2, service.getClient(client.id()).activeBookings());
     }
 
     @Test
     void allowsUpdatingLimitsEqualToCurrentActiveBookings() {
-        Trainer trainer = createTrainer("Тренер", "Yoga", 3);
-        Client client = createClient("Клиент", ClientType.PREMIUM);
-        Client other = createClient("Второй", ClientType.BASIC);
+        TrainerDetails trainer = createTrainer("Тренер", "Yoga", 3);
+        ClientDetails client = createClient("Клиент", ClientType.PREMIUM);
+        ClientDetails other = createClient("Второй", ClientType.BASIC);
 
-        service.bookSession(client.getId(), trainer.getId());
-        service.bookSession(other.getId(), trainer.getId());
+        service.bookSession(client.id(), trainer.id());
+        service.bookSession(other.id(), trainer.id());
 
-        Trainer updatedTrainer = service.updateTrainer(
-                trainer.getId(), new Trainer(null, "Тренер", "Yoga", 2));
-        assertEquals(2, updatedTrainer.getMaxCapacity());
-        assertEquals(2, service.getTrainer(trainer.getId()).getMaxCapacity());
+        TrainerDetails updatedTrainer = service.updateTrainer(
+                trainer.id(), new Trainer(null, "Тренер", "Yoga", 2));
+        assertEquals(2, updatedTrainer.maxCapacity());
+        assertEquals(2, service.getTrainer(trainer.id()).maxCapacity());
 
-        Client downgradedClient = service.updateClient(
-                client.getId(), new Client(null, "Клиент", ClientType.BASIC));
-        assertEquals(ClientType.BASIC, downgradedClient.getType());
-        assertEquals(ClientType.BASIC, service.getClient(client.getId()).getType());
+        ClientDetails downgradedClient = service.updateClient(
+                client.id(), new Client(null, "Клиент", ClientType.BASIC));
+        assertEquals(ClientType.BASIC, downgradedClient.type());
+        assertEquals(ClientType.BASIC, service.getClient(client.id()).type());
 
-        Trainer anotherTrainer = createTrainer("Другой", "Boxing", 1);
+        TrainerDetails anotherTrainer = createTrainer("Другой", "Boxing", 1);
         assertThrows(BusinessRuleException.class,
-                () -> service.bookSession(client.getId(), anotherTrainer.getId()));
+                () -> service.bookSession(client.id(), anotherTrainer.id()));
     }
 
     @Test
     void deletingTrainerRemovesBookingAndReleasesClientLimit() {
-        Trainer first = createTrainer("Первый", "Crossfit", 1);
-        Trainer second = createTrainer("Второй", "Yoga", 1);
-        Client client = createClient("Клиент", ClientType.BASIC);
-        service.bookSession(client.getId(), first.getId());
+        TrainerDetails first = createTrainer("Первый", "Crossfit", 1);
+        TrainerDetails second = createTrainer("Второй", "Yoga", 1);
+        ClientDetails client = createClient("Клиент", ClientType.BASIC);
+        service.bookSession(client.id(), first.id());
 
-        service.deleteTrainer(first.getId());
+        service.deleteTrainer(first.id());
 
-        assertThrows(NotFoundException.class, () -> service.getTrainer(first.getId()));
-        assertEquals(0, service.getClient(client.getId()).getActiveBookings());
-        service.bookSession(client.getId(), second.getId());
-        assertEquals(1, service.getClient(client.getId()).getActiveBookings());
-        assertEquals(1, service.getTrainer(second.getId()).getActiveBookings());
+        assertThrows(NotFoundException.class, () -> service.getTrainer(first.id()));
+        assertEquals(0, service.getClient(client.id()).activeBookings());
+        service.bookSession(client.id(), second.id());
+        assertEquals(1, service.getClient(client.id()).activeBookings());
+        assertEquals(1, service.getTrainer(second.id()).activeBookings());
     }
 
     @Test
     void deletingClientReleasesTrainerCapacity() {
-        Trainer trainer = createTrainer("Тренер", "Yoga", 1);
-        Client client = createClient("Клиент", ClientType.BASIC);
-        service.bookSession(client.getId(), trainer.getId());
+        TrainerDetails trainer = createTrainer("Тренер", "Yoga", 1);
+        ClientDetails client = createClient("Клиент", ClientType.BASIC);
+        service.bookSession(client.id(), trainer.id());
 
-        service.deleteClient(client.getId());
+        service.deleteClient(client.id());
 
-        assertEquals(0, service.getTrainer(trainer.getId()).getActiveBookings());
-        assertThrows(NotFoundException.class, () -> service.getClient(client.getId()));
+        assertEquals(0, service.getTrainer(trainer.id()).activeBookings());
+        assertThrows(NotFoundException.class, () -> service.getClient(client.id()));
 
-        Client replacement = createClient("Новый клиент", ClientType.BASIC);
-        service.bookSession(replacement.getId(), trainer.getId());
-        assertEquals(1, service.getTrainer(trainer.getId()).getActiveBookings());
+        ClientDetails replacement = createClient("Новый клиент", ClientType.BASIC);
+        service.bookSession(replacement.id(), trainer.id());
+        assertEquals(1, service.getTrainer(trainer.id()).activeBookings());
     }
 
     @Test
     void reportsMissingResources() {
-        Trainer trainer = createTrainer("Тренер", "Yoga", 1);
-        Client client = createClient("Клиент", ClientType.BASIC);
+        TrainerDetails trainer = createTrainer("Тренер", "Yoga", 1);
+        ClientDetails client = createClient("Клиент", ClientType.BASIC);
 
         assertThrows(NotFoundException.class, () -> service.getTrainer("missing"));
         assertThrows(NotFoundException.class, () -> service.getClient("missing"));
@@ -218,9 +225,9 @@ class GymServiceTest {
                 "missing", new Client(null, "Иван", ClientType.BASIC)));
         assertThrows(NotFoundException.class, () -> service.deleteClient("missing"));
         assertThrows(NotFoundException.class,
-                () -> service.bookSession("missing", trainer.getId()));
+                () -> service.bookSession("missing", trainer.id()));
         assertThrows(NotFoundException.class,
-                () -> service.bookSession(client.getId(), "missing"));
+                () -> service.bookSession(client.id(), "missing"));
     }
 
     @Test
@@ -243,24 +250,24 @@ class GymServiceTest {
 
     @Test
     void validatesInputOnUpdate() {
-        Trainer trainer = createTrainer("Тренер", "Yoga", 2);
-        Client client = createClient("Клиент", ClientType.BASIC);
+        TrainerDetails trainer = createTrainer("Тренер", "Yoga", 2);
+        ClientDetails client = createClient("Клиент", ClientType.BASIC);
 
         assertThrows(IllegalArgumentException.class,
-                () -> service.updateTrainer(trainer.getId(), null));
+                () -> service.updateTrainer(trainer.id(), null));
         assertThrows(IllegalArgumentException.class,
-                () -> service.updateTrainer(trainer.getId(), new Trainer(null, " ", "Yoga", 2)));
+                () -> service.updateTrainer(trainer.id(), new Trainer(null, " ", "Yoga", 2)));
         assertThrows(IllegalArgumentException.class,
-                () -> service.updateTrainer(trainer.getId(), new Trainer(null, "Тренер", " ", 2)));
+                () -> service.updateTrainer(trainer.id(), new Trainer(null, "Тренер", " ", 2)));
         assertThrows(IllegalArgumentException.class,
-                () -> service.updateTrainer(trainer.getId(), new Trainer(null, "Тренер", "Yoga", -1)));
+                () -> service.updateTrainer(trainer.id(), new Trainer(null, "Тренер", "Yoga", -1)));
 
         assertThrows(IllegalArgumentException.class,
-                () -> service.updateClient(client.getId(), null));
+                () -> service.updateClient(client.id(), null));
         assertThrows(IllegalArgumentException.class,
-                () -> service.updateClient(client.getId(), new Client(null, "", ClientType.BASIC)));
+                () -> service.updateClient(client.id(), new Client(null, "", ClientType.BASIC)));
         assertThrows(IllegalArgumentException.class,
-                () -> service.updateClient(client.getId(), new Client(null, "Клиент", null)));
+                () -> service.updateClient(client.id(), new Client(null, "Клиент", null)));
     }
 
     @Test
@@ -271,30 +278,25 @@ class GymServiceTest {
         createClient("Второй", ClientType.PREMIUM);
 
         assertEquals(2, service.getTrainers(null).size());
+        assertEquals(2, service.getTrainers("   ").size());
         assertEquals(1, service.getTrainers("crossfit").size());
         assertEquals(2, service.getClients(null).size());
+        assertEquals(2, service.getClients("   ").size());
         assertEquals(1, service.getClients("basic").size());
     }
 
     @Test
-    void returnedObjectsCannotMutateStoredState() {
-        Trainer created = createTrainer("Тренер", "Yoga", 1);
-        Client client = createClient("Клиент", ClientType.BASIC);
+    void repositoryReturnsUnmodifiableCollections() {
+        createTrainer("Тренер", "Yoga", 1);
+        createClient("Клиент", ClientType.BASIC);
 
-        created.setName("Изменён снаружи");
-        client.setName("Изменён снаружи");
-        service.getTrainer(created.getId()).setSpecialty("Изменена снаружи");
-        service.getClient(client.getId()).setType(ClientType.PREMIUM);
-
-        assertEquals("Тренер", service.getTrainer(created.getId()).getName());
-        assertEquals("Yoga", service.getTrainer(created.getId()).getSpecialty());
-        assertEquals("Клиент", service.getClient(client.getId()).getName());
-        assertEquals(ClientType.BASIC, service.getClient(client.getId()).getType());
+        assertThrows(UnsupportedOperationException.class, () -> repository.findAllTrainers().clear());
+        assertThrows(UnsupportedOperationException.class, () -> repository.findAllClients().clear());
     }
 
     @Test
     void concurrentReadsSeeCompleteTrainerSnapshots() throws Exception {
-        Trainer created = createTrainer("A", "Yoga", 2);
+        TrainerDetails created = createTrainer("A", "Yoga", 2);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
 
@@ -305,19 +307,19 @@ class GymServiceTest {
                     Trainer state = (i & 1) == 0
                             ? new Trainer(null, "A", "Yoga", 2)
                             : new Trainer(null, "B", "Boxing", 3);
-                    service.updateTrainer(created.getId(), state);
+                    service.updateTrainer(created.id(), state);
                 }
             });
             Future<?> reader = executor.submit(() -> {
                 await(start);
                 for (int i = 0; i < 2_000; i++) {
-                    Trainer snapshot = service.getTrainer(created.getId());
-                    boolean stateA = snapshot.getName().equals("A")
-                            && snapshot.getSpecialty().equals("Yoga")
-                            && snapshot.getMaxCapacity() == 2;
-                    boolean stateB = snapshot.getName().equals("B")
-                            && snapshot.getSpecialty().equals("Boxing")
-                            && snapshot.getMaxCapacity() == 3;
+                    TrainerDetails snapshot = service.getTrainer(created.id());
+                    boolean stateA = snapshot.name().equals("A")
+                            && snapshot.specialty().equals("Yoga")
+                            && snapshot.maxCapacity() == 2;
+                    boolean stateB = snapshot.name().equals("B")
+                            && snapshot.specialty().equals("Boxing")
+                            && snapshot.maxCapacity() == 3;
                     assertTrue(stateA || stateB, "Получено частично обновлённое состояние");
                 }
             });
@@ -330,11 +332,73 @@ class GymServiceTest {
         }
     }
 
-    private Trainer createTrainer(String name, String specialty, int maxCapacity) {
+    @Test
+    void concurrentBookingsRespectTrainerCapacity() throws Exception {
+        TrainerDetails trainer = createTrainer("Тренер", "Crossfit", 1);
+        int threads = 8;
+        List<ClientDetails> clients = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            clients.add(createClient("Клиент " + i, ClientType.BASIC));
+        }
+
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicInteger successes = new AtomicInteger();
+        AtomicInteger conflicts = new AtomicInteger();
+
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (ClientDetails client : clients) {
+                futures.add(executor.submit(() -> {
+                    await(start);
+                    try {
+                        service.bookSession(client.id(), trainer.id());
+                        successes.incrementAndGet();
+                    } catch (BusinessRuleException expected) {
+                        conflicts.incrementAndGet();
+                    }
+                }));
+            }
+
+            start.countDown();
+            for (Future<?> future : futures) {
+                future.get();
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+
+        assertEquals(1, successes.get());
+        assertEquals(threads - 1, conflicts.get());
+        assertEquals(1, service.getTrainer(trainer.id()).activeBookings());
+    }
+
+    @Test
+    void trimsInputAndFilterValues() {
+        TrainerDetails trainer = createTrainer("  Анна  ", "  Yoga  ", 2);
+        ClientDetails client = createClient("  Иван  ", ClientType.BASIC);
+
+        assertEquals("Анна", trainer.name());
+        assertEquals("Yoga", trainer.specialty());
+        assertEquals("Иван", client.name());
+        assertEquals(1, service.getTrainers("  yoga  ").size());
+        assertEquals(1, service.getClients("  basic  ").size());
+
+        TrainerDetails updatedTrainer = service.updateTrainer(
+                trainer.id(), new Trainer(null, "  Анна Иванова  ", "  Boxing  ", 2));
+        ClientDetails updatedClient = service.updateClient(
+                client.id(), new Client(null, "  Иван Петров  ", ClientType.PREMIUM));
+
+        assertEquals("Анна Иванова", updatedTrainer.name());
+        assertEquals("Boxing", updatedTrainer.specialty());
+        assertEquals("Иван Петров", updatedClient.name());
+    }
+
+    private TrainerDetails createTrainer(String name, String specialty, int maxCapacity) {
         return service.createTrainer(new Trainer(null, name, specialty, maxCapacity));
     }
 
-    private Client createClient(String name, ClientType type) {
+    private ClientDetails createClient(String name, ClientType type) {
         return service.createClient(new Client(null, name, type));
     }
 

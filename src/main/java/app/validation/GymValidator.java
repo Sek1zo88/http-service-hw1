@@ -11,10 +11,10 @@ public final class GymValidator {
         if (client == null) {
             throw new IllegalArgumentException("Тело запроса не может быть пустым");
         }
-        if (client.getName() == null || client.getName().trim().isEmpty()) {
+        if (client.name() == null || client.name().trim().isEmpty()) {
             throw new IllegalArgumentException("Имя клиента не может быть пустым");
         }
-        if (client.getType() == null) {
+        if (client.type() == null) {
             throw new IllegalArgumentException("Тип абонемента должен быть BASIC или PREMIUM");
         }
     }
@@ -23,13 +23,13 @@ public final class GymValidator {
         if (trainer == null) {
             throw new IllegalArgumentException("Тело запроса не может быть пустым");
         }
-        if (trainer.getName() == null || trainer.getName().trim().isEmpty()) {
+        if (trainer.name() == null || trainer.name().trim().isEmpty()) {
             throw new IllegalArgumentException("Имя тренера не может быть пустым");
         }
-        if (trainer.getSpecialty() == null || trainer.getSpecialty().trim().isEmpty()) {
+        if (trainer.specialty() == null || trainer.specialty().trim().isEmpty()) {
             throw new IllegalArgumentException("Специализация тренера не может быть пустой");
         }
-        if (trainer.getMaxCapacity() <= 0) {
+        if (trainer.maxCapacity() <= 0) {
             throw new IllegalArgumentException("Вместимость тренера должна быть больше 0");
         }
     }

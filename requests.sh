@@ -157,3 +157,24 @@ curl -i -sS -X POST "$BASE_URL/trainers" \
   -d 'null'
 printf '\n\n'
 curl -i -sS -X POST "$BASE_URL/clients/$CLIENT_EXTRA_ID/book"
+
+section "25. ПРОВЕРКА РОУТИНГА: Префиксные пути /trainersx и /clientsx: 404"
+curl -i -sS "$BASE_URL/trainersx"
+printf '\n\n'
+curl -i -sS "$BASE_URL/clientsx"
+
+section "26. ПРОВЕРКА ЛИМИТА ТЕЛА: Запрос больше 64 КБ: 413"
+{
+  printf '{"name":"'
+  head -c 70000 /dev/zero | tr '\0' 'a'
+  printf '","specialty":"Crossfit","maxCapacity":1}'
+} | curl -i -sS -X POST "$BASE_URL/trainers" \
+  -H "Content-Type: application/json" \
+  --data-binary @-
+printf '\n'
+
+section "27. ПРОВЕРКА ЗАГОЛОВКОВ: Неподдерживаемый Content-Type: 415"
+curl -i -sS -X POST "$BASE_URL/trainers" \
+  -H "Content-Type: text/plain" \
+  -d '{"name":"Иван","specialty":"Crossfit","maxCapacity":1}'
+printf '\n'

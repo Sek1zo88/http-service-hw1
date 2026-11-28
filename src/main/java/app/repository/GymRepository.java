@@ -1,18 +1,17 @@
 package app.repository;
 
+import java.util.List;
+import java.util.function.Supplier;
+
 import app.domain.Client;
 import app.domain.Trainer;
-
-import java.util.Collection;
-import java.util.List;
-import java.util.Set;
 
 public interface GymRepository {
     void saveTrainer(Trainer trainer);
 
     Trainer findTrainer(String id);
 
-    Collection<Trainer> findAllTrainers();
+    List<Trainer> findAllTrainers();
 
     Trainer removeTrainer(String id);
 
@@ -20,13 +19,31 @@ public interface GymRepository {
 
     Client findClient(String id);
 
-    Collection<Client> findAllClients();
+    List<Client> findAllClients();
 
     Client removeClient(String id);
 
-    Set<String> bookingsForClient(String clientId);
+    boolean hasBooking(String clientId, String trainerId);
 
-    Set<String> removeBookingsForClient(String clientId);
+    void addBooking(String clientId, String trainerId);
 
-    List<String> removeTrainerFromBookings(String trainerId);
+    int countBookingsForClient(String clientId);
+
+    int countBookingsForTrainer(String trainerId);
+
+    void removeBookingsForClient(String clientId);
+
+    void removeTrainerFromBookings(String trainerId);
+
+    default <T> T inReadLock(Supplier<T> action) {
+        return action.get();
+    }
+
+    default <T> T inWriteLock(Supplier<T> action) {
+        return action.get();
+    }
+
+    default void inWriteLock(Runnable action) {
+        action.run();
+    }
 }

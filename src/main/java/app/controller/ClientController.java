@@ -1,12 +1,6 @@
 package app.controller;
 
-import app.api.ClientRequest;
-import app.api.ClientResponse;
-import app.service.GymService;
-import jakarta.validation.Valid;
-
 import java.util.List;
-import java.util.Map;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -19,6 +13,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+
+import app.api.ClientRequest;
+import app.api.ClientResponse;
+import app.api.MessageResponse;
+import app.service.GymService;
+import jakarta.validation.Valid;
 
 @RestController
 @RequestMapping("/clients")
@@ -61,13 +61,13 @@ public class ClientController {
     }
 
     @PostMapping("/{id}/book")
-    public Map<String, String> book(
+    public MessageResponse book(
             @PathVariable String id,
             @RequestParam String trainerId) {
         if (trainerId.isBlank()) {
             throw new IllegalArgumentException("Параметр trainerId обязателен");
         }
-        gymService.bookSession(id, trainerId);
-        return Map.of("message", "Успешно записан на тренировку");
+        gymService.bookSession(id, trainerId.trim());
+        return new MessageResponse("Успешно записан на тренировку");
     }
 }

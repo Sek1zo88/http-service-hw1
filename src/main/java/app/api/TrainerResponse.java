@@ -1,6 +1,6 @@
 package app.api;
 
-import app.domain.Trainer;
+import app.domain.TrainerDetails;
 
 public record TrainerResponse(
         String id,
@@ -9,12 +9,12 @@ public record TrainerResponse(
         int activeBookings,
         int maxCapacity) {
 
-    public static TrainerResponse from(Trainer trainer) {
+    public static TrainerResponse from(TrainerDetails trainer) {
         return new TrainerResponse(
-                trainer.getId(),
-                trainer.getName(),
-                trainer.getSpecialty(),
-                trainer.getActiveBookings(),
-                trainer.getMaxCapacity());
+                trainer.id(),
+                trainer.name(),
+                trainer.specialty(),
+                trainer.activeBookings(),
+                trainer.maxCapacity());
     }
 }

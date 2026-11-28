@@ -1,12 +1,13 @@
 package app.repository;
 
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.locks.ReadWriteLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Supplier;
 
 import org.springframework.stereotype.Repository;
 
@@ -14,59 +15,126 @@ import app.domain.Client;
 import app.domain.Trainer;
 
 @Repository
-public final class InMemoryGymRepository implements GymRepository {
+public class InMemoryGymRepository implements GymRepository {
+    private final ReadWriteLock lock = new ReentrantReadWriteLock();
     private final Map<String, Trainer> trainers = new HashMap<>();
     private final Map<String, Client> clients = new HashMap<>();
     private final Map<String, Set<String>> bookings = new HashMap<>();
 
+    @Override
     public void saveTrainer(Trainer trainer) {
-        trainers.put(trainer.getId(), trainer);
+        inWriteLock(() -> trainers.put(trainer.id(), trainer));
     }
 
+    @Override
     public Trainer findTrainer(String id) {
-        return trainers.get(id);
+        return inReadLock(() -> trainers.get(id));
     }
 
-    public Collection<Trainer> findAllTrainers() {
-        return trainers.values();
+    @Override
+    public List<Trainer> findAllTrainers() {
+        return inReadLock(() -> List.copyOf(trainers.values()));
     }
 
+    @Override
     public Trainer removeTrainer(String id) {
-        return trainers.remove(id);
+        return inWriteLock(() -> trainers.remove(id));
     }
 
+    @Override
     public void saveClient(Client client) {
-        clients.put(client.getId(), client);
-        bookings.putIfAbsent(client.getId(), new HashSet<>());
+        inWriteLock(() -> {
+            clients.put(client.id(), client);
+            bookings.putIfAbsent(client.id(), new HashSet<>());
+        });
     }
 
+    @Override
     public Client findClient(String id) {
-        return clients.get(id);
+        return inReadLock(() -> clients.get(id));
     }
 
-    public Collection<Client> findAllClients() {
-        return clients.values();
+    @Override
+    public List<Client> findAllClients() {
+        return inReadLock(() -> List.copyOf(clients.values()));
     }
 
+    @Override
     public Client removeClient(String id) {
-        return clients.remove(id);
+        return inWriteLock(() -> clients.remove(id));
     }
 
-    public Set<String> bookingsForClient(String clientId) {
-        return bookings.computeIfAbsent(clientId, ignored -> new HashSet<>());
+    @Override
+    public boolean hasBooking(String clientId, String trainerId) {
+        return inReadLock(() -> bookings.getOrDefault(clientId, Set.of()).contains(trainerId));
     }
 
-    public Set<String> removeBookingsForClient(String clientId) {
-        return bookings.remove(clientId);
+    @Override
+    public void addBooking(String clientId, String trainerId) {
+        inWriteLock(() -> bookings
+                .computeIfAbsent(clientId, ignored -> new HashSet<>())
+                .add(trainerId));
     }
 
-    public List<String> removeTrainerFromBookings(String trainerId) {
-        List<String> affectedClientIds = new ArrayList<>();
-        for (Map.Entry<String, Set<String>> entry : bookings.entrySet()) {
-            if (entry.getValue().remove(trainerId)) {
-                affectedClientIds.add(entry.getKey());
+    @Override
+    public int countBookingsForClient(String clientId) {
+        return inReadLock(() -> bookings.getOrDefault(clientId, Set.of()).size());
+    }
+
+    @Override
+    public int countBookingsForTrainer(String trainerId) {
+        return inReadLock(() -> {
+            int count = 0;
+            for (Set<String> trainerIds : bookings.values()) {
+                if (trainerIds.contains(trainerId)) {
+                    count++;
+                }
             }
+            return count;
+        });
+    }
+
+    @Override
+    public void removeBookingsForClient(String clientId) {
+        inWriteLock(() -> bookings.remove(clientId));
+    }
+
+    @Override
+    public void removeTrainerFromBookings(String trainerId) {
+        inWriteLock(() -> {
+            for (Set<String> trainerIds : bookings.values()) {
+                trainerIds.remove(trainerId);
+            }
+        });
+    }
+
+    @Override
+    public <T> T inReadLock(Supplier<T> action) {
+        lock.readLock().lock();
+        try {
+            return action.get();
+        } finally {
+            lock.readLock().unlock();
         }
-        return affectedClientIds;
+    }
+
+    @Override
+    public <T> T inWriteLock(Supplier<T> action) {
+        lock.writeLock().lock();
+        try {
+            return action.get();
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    @Override
+    public void inWriteLock(Runnable action) {
+        lock.writeLock().lock();
+        try {
+            action.run();
+        } finally {
+            lock.writeLock().unlock();
+        }
     }
 }
