@@ -1,0 +1,10 @@
+ALTER TABLE trainers
+    ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE clients
+    ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
+
+ALTER TABLE bookings
+    ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
+
+DROP INDEX IF EXISTS idx_bookings_client_id;

@@ -14,9 +14,10 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import app.api.BookingRequest;
+import app.api.BookingResponse;
 import app.api.ClientRequest;
 import app.api.ClientResponse;
-import app.api.MessageResponse;
 import app.service.GymService;
 import jakarta.validation.Valid;
 
@@ -51,7 +52,8 @@ public class ClientController {
     public ClientResponse update(
             @PathVariable String id,
             @Valid @RequestBody ClientRequest request) {
-        return ClientResponse.from(gymService.updateClient(id, request.toDomain()));
+        return ClientResponse.from(
+                gymService.updateClient(id, request.toDomain(), request.version()));
     }
 
     @DeleteMapping("/{id}")
@@ -61,13 +63,12 @@ public class ClientController {
     }
 
     @PostMapping("/{id}/book")
-    public MessageResponse book(
+    @ResponseStatus(HttpStatus.CREATED)
+    public BookingResponse book(
             @PathVariable String id,
-            @RequestParam String trainerId) {
-        if (trainerId.isBlank()) {
-            throw new IllegalArgumentException("Параметр trainerId обязателен");
-        }
-        gymService.bookSession(id, trainerId.trim());
-        return new MessageResponse("Успешно записан на тренировку");
+            @RequestParam String trainerId,
+            @Valid @RequestBody(required = false) BookingRequest request) {
+        String notes = request != null ? request.notes() : "";
+        return BookingResponse.from(gymService.bookSession(id, trainerId, notes));
     }
 }

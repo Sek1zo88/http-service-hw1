@@ -1,49 +1,67 @@
 package app.repository;
 
+import java.time.Instant;
 import java.util.List;
-import java.util.function.Supplier;
+import java.util.Optional;
 
+import app.domain.BookingDetails;
 import app.domain.Client;
+import app.domain.ClientDetails;
+import app.domain.ClientType;
 import app.domain.Trainer;
+import app.domain.TrainerDetails;
 
 public interface GymRepository {
-    void saveTrainer(Trainer trainer);
+    Trainer createTrainer(Trainer trainer);
 
-    Trainer findTrainer(String id);
+    Trainer updateTrainer(Trainer trainer);
 
-    List<Trainer> findAllTrainers();
+    Optional<Trainer> findTrainer(String id);
 
-    Trainer removeTrainer(String id);
+    Optional<Trainer> findTrainerForUpdate(String id);
 
-    void saveClient(Client client);
+    Optional<TrainerDetails> findTrainerDetails(String id);
 
-    Client findClient(String id);
+    List<TrainerDetails> findAllTrainerDetails(String specialty);
 
-    List<Client> findAllClients();
+    boolean deleteTrainer(String id);
 
-    Client removeClient(String id);
+    Client createClient(Client client);
+
+    Client updateClient(Client client);
+
+    Optional<Client> findClient(String id);
+
+    Optional<Client> findClientForUpdate(String id);
+
+    Optional<ClientDetails> findClientDetails(String id);
+
+    List<ClientDetails> findAllClientDetails(ClientType type);
+
+    boolean deleteClient(String id);
+
+    BookingDetails createBooking(
+            String id,
+            String clientId,
+            String trainerId,
+            String notes,
+            Instant createdAt);
+
+    Optional<BookingDetails> findBookingDetails(String bookingId);
+
+    Optional<BookingDetails> findBookingForUpdate(String bookingId);
+
+    List<String> findConflictingClientNamesForTransfer(String fromTrainerId, String toTrainerId);
+
+    BookingDetails updateBooking(String bookingId, String trainerId, String notes);
+
+    int reassignBookings(String fromTrainerId, String toTrainerId);
+
+    boolean deleteBooking(String bookingId);
 
     boolean hasBooking(String clientId, String trainerId);
-
-    void addBooking(String clientId, String trainerId);
 
     int countBookingsForClient(String clientId);
 
     int countBookingsForTrainer(String trainerId);
-
-    void removeBookingsForClient(String clientId);
-
-    void removeTrainerFromBookings(String trainerId);
-
-    default <T> T inReadLock(Supplier<T> action) {
-        return action.get();
-    }
-
-    default <T> T inWriteLock(Supplier<T> action) {
-        return action.get();
-    }
-
-    default void inWriteLock(Runnable action) {
-        action.run();
-    }
 }

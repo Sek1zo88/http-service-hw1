@@ -1,16 +1,21 @@
 package app.service;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import app.domain.BookingDetails;
 import app.domain.Client;
 import app.domain.ClientDetails;
 import app.domain.ClientType;
 import app.domain.Trainer;
 import app.domain.TrainerDetails;
+import app.domain.TransferBookingsResult;
 import app.exception.BusinessRuleException;
 import app.exception.NotFoundException;
 import app.repository.GymRepository;
@@ -24,175 +29,333 @@ public class GymService {
         this.repository = repository;
     }
 
+    @Transactional
     public TrainerDetails createTrainer(Trainer trainer) {
         GymValidator.validateTrainer(trainer);
 
-        String name = trainer.name().trim();
-        String specialty = trainer.specialty().trim();
-
-        return repository.inWriteLock(() -> {
-            String id = UUID.randomUUID().toString();
-            Trainer stored = new Trainer(id, name, specialty, trainer.maxCapacity());
-            repository.saveTrainer(stored);
-            return TrainerDetails.from(stored, 0);
-        });
+        String id = UUID.randomUUID().toString();
+        Trainer created = repository.createTrainer(new Trainer(
+                id,
+                trainer.name().trim(),
+                trainer.specialty().trim(),
+                trainer.maxCapacity(),
+                trainer.active()));
+        return TrainerDetails.from(created, List.of());
     }
 
+    @Transactional(readOnly = true)
     public TrainerDetails getTrainer(String id) {
-        return repository.inReadLock(() -> toTrainerDetails(findTrainer(id)));
+        return repository.findTrainerDetails(id)
+                .orElseThrow(() -> new NotFoundException("Тренер не найден"));
     }
 
+    @Transactional(readOnly = true)
     public List<TrainerDetails> getTrainers(String specialty) {
-        String normalizedSpecialty = normalizeOptional(specialty);
-        return repository.inReadLock(() -> repository.findAllTrainers().stream()
-                .filter(trainer -> normalizedSpecialty == null
-                        || normalizedSpecialty.equalsIgnoreCase(trainer.specialty()))
-                .map(this::toTrainerDetails)
-                .toList());
+        return repository.findAllTrainerDetails(normalizeOptional(specialty));
     }
 
+    @Transactional
     public TrainerDetails updateTrainer(String id, Trainer updated) {
         GymValidator.validateTrainer(updated);
-
-        String name = updated.name().trim();
-        String specialty = updated.specialty().trim();
-
-        return repository.inWriteLock(() -> {
-            findTrainer(id);
-
-            int activeBookings = repository.countBookingsForTrainer(id);
-            if (updated.maxCapacity() < activeBookings) {
-                throw new BusinessRuleException("Новая вместимость (" + updated.maxCapacity()
-                        + ") не может быть меньше текущего числа записей (" + activeBookings + ")");
-            }
-
-            Trainer saved = new Trainer(id, name, specialty, updated.maxCapacity());
-            repository.saveTrainer(saved);
-            return TrainerDetails.from(saved, activeBookings);
-        });
+        return updateTrainer(id, updated, updated.active(), null);
     }
 
+    @Transactional
+    public TrainerDetails updateTrainer(
+            String id,
+            Trainer updated,
+            Boolean activeOverride,
+            Long expectedVersion) {
+        GymValidator.validateTrainer(updated);
+
+        Trainer existing = findTrainerForUpdate(id);
+        if (expectedVersion != null && existing.version() != expectedVersion) {
+            throw new BusinessRuleException(
+                    "Конфликт версий: данные тренера были изменены другим запросом");
+        }
+
+        int activeBookings = repository.countBookingsForTrainer(id);
+        if (updated.maxCapacity() < activeBookings) {
+            throw new BusinessRuleException("Новая вместимость (" + updated.maxCapacity()
+                    + ") не может быть меньше текущего числа записей (" + activeBookings + ")");
+        }
+
+        boolean newActive = activeOverride != null ? activeOverride : existing.active();
+        if (!newActive && activeBookings > 0) {
+            throw new BusinessRuleException(
+                    "Нельзя деактивировать тренера с активными записями (" + activeBookings
+                            + "). Сначала перенесите или отмените записи");
+        }
+
+        repository.updateTrainer(new Trainer(
+                id,
+                updated.name().trim(),
+                updated.specialty().trim(),
+                updated.maxCapacity(),
+                newActive,
+                existing.version()));
+        return getTrainer(id);
+    }
+
+    @Transactional
     public void deleteTrainer(String id) {
-        repository.inWriteLock(() -> {
-            if (repository.removeTrainer(id) == null) {
-                throw new NotFoundException("Тренер не найден");
-            }
-            repository.removeTrainerFromBookings(id);
-        });
+        findTrainerForUpdate(id);
+        repository.deleteTrainer(id);
     }
 
+    @Transactional
     public ClientDetails createClient(Client client) {
         GymValidator.validateClient(client);
 
-        String name = client.name().trim();
-
-        return repository.inWriteLock(() -> {
-            String id = UUID.randomUUID().toString();
-            Client stored = new Client(id, name, client.type());
-            repository.saveClient(stored);
-            return ClientDetails.from(stored, 0);
-        });
+        String id = UUID.randomUUID().toString();
+        Client created = repository.createClient(new Client(
+                id,
+                client.name().trim(),
+                client.type()));
+        return ClientDetails.from(created, List.of());
     }
 
+    @Transactional(readOnly = true)
     public ClientDetails getClient(String id) {
-        return repository.inReadLock(() -> toClientDetails(findClient(id)));
+        return repository.findClientDetails(id)
+                .orElseThrow(() -> new NotFoundException("Клиент не найден"));
     }
 
+    @Transactional(readOnly = true)
     public List<ClientDetails> getClients(String type) {
+        ClientType parsedType = null;
         String normalizedType = normalizeOptional(type);
         if (normalizedType != null) {
-            boolean validType = Arrays.stream(ClientType.values())
-                    .anyMatch(t -> t.name().equalsIgnoreCase(normalizedType));
-            if (!validType) {
-                throw new IllegalArgumentException(
-                        "Тип абонемента должен быть BASIC или PREMIUM");
-            }
+            parsedType = Arrays.stream(ClientType.values())
+                    .filter(t -> t.name().equalsIgnoreCase(normalizedType))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException(
+                            "Тип абонемента должен быть BASIC или PREMIUM"));
         }
 
-        return repository.inReadLock(() -> repository.findAllClients().stream()
-                .filter(client -> normalizedType == null
-                        || normalizedType.equalsIgnoreCase(client.type().name()))
-                .map(this::toClientDetails)
-                .toList());
+        return repository.findAllClientDetails(parsedType);
     }
 
+    @Transactional
     public ClientDetails updateClient(String id, Client updated) {
+        return updateClient(id, updated, null);
+    }
+
+    @Transactional
+    public ClientDetails updateClient(String id, Client updated, Long expectedVersion) {
         GymValidator.validateClient(updated);
 
-        String name = updated.name().trim();
+        Client existing = findClientForUpdate(id);
+        if (expectedVersion != null && existing.version() != expectedVersion) {
+            throw new BusinessRuleException(
+                    "Конфликт версий: данные клиента были изменены другим запросом");
+        }
 
-        return repository.inWriteLock(() -> {
-            findClient(id);
+        int activeBookings = repository.countBookingsForClient(id);
+        int newLimit = updated.type().getLimit();
+        if (activeBookings > newLimit) {
+            throw new BusinessRuleException("Смена абонемента на " + updated.type()
+                    + " невозможна: у клиента уже " + activeBookings
+                    + " записей (лимит " + newLimit + ")");
+        }
 
-            int activeBookings = repository.countBookingsForClient(id);
-            int newLimit = updated.type().getLimit();
-            if (activeBookings > newLimit) {
-                throw new BusinessRuleException("Смена абонемента на " + updated.type()
-                        + " невозможна: у клиента уже " + activeBookings
-                        + " записей (лимит " + newLimit + ")");
-            }
-
-            Client saved = new Client(id, name, updated.type());
-            repository.saveClient(saved);
-            return ClientDetails.from(saved, activeBookings);
-        });
+        repository.updateClient(new Client(
+                id,
+                updated.name().trim(),
+                updated.type(),
+                existing.version()));
+        return getClient(id);
     }
 
+    @Transactional
     public void deleteClient(String id) {
-        repository.inWriteLock(() -> {
-            if (repository.removeClient(id) == null) {
-                throw new NotFoundException("Клиент не найден");
-            }
-            repository.removeBookingsForClient(id);
-        });
+        findClientForUpdate(id);
+        repository.deleteClient(id);
     }
 
-    public void bookSession(String clientId, String trainerId) {
-        repository.inWriteLock(() -> {
-            Client client = findClient(clientId);
-            Trainer trainer = findTrainer(trainerId);
+    @Transactional
+    public BookingDetails bookSession(String clientId, String trainerId) {
+        return bookSession(clientId, trainerId, "");
+    }
 
-            if (repository.hasBooking(clientId, trainerId)) {
+    @Transactional
+    public BookingDetails bookSession(String clientId, String trainerId, String notes) {
+        if (trainerId == null || trainerId.isBlank()) {
+            throw new IllegalArgumentException("Параметр trainerId обязателен");
+        }
+        String normalizedTrainerId = trainerId.trim();
+        String normalizedNotes = GymValidator.normalizeAndValidateNotes(notes);
+
+        Client client = findClientForUpdate(clientId);
+        Trainer trainer = findTrainerForUpdate(normalizedTrainerId);
+
+        if (!trainer.active()) {
+            throw new BusinessRuleException("Тренер неактивен и не принимает новые записи");
+        }
+
+        if (repository.hasBooking(clientId, normalizedTrainerId)) {
+            throw new BusinessRuleException("Клиент уже записан к этому тренеру");
+        }
+
+        int trainerBookings = repository.countBookingsForTrainer(normalizedTrainerId);
+        if (trainerBookings >= trainer.maxCapacity()) {
+            throw new BusinessRuleException("У тренера нет свободных мест");
+        }
+
+        int clientBookings = repository.countBookingsForClient(clientId);
+        if (clientBookings >= client.type().getLimit()) {
+            throw new BusinessRuleException(
+                    "Исчерпан лимит записей по абонементу " + client.type());
+        }
+
+        return repository.createBooking(
+                UUID.randomUUID().toString(),
+                clientId,
+                normalizedTrainerId,
+                normalizedNotes,
+                Instant.now().truncatedTo(ChronoUnit.MICROS));
+    }
+
+    @Transactional(readOnly = true)
+    public BookingDetails getBooking(String bookingId) {
+        return repository.findBookingDetails(bookingId)
+                .orElseThrow(() -> new NotFoundException("Запись не найдена"));
+    }
+
+    @Transactional
+    public BookingDetails updateBooking(String bookingId, String trainerId, String notes) {
+        return updateBooking(bookingId, trainerId, notes, null);
+    }
+
+    @Transactional
+    public BookingDetails updateBooking(
+            String bookingId,
+            String trainerId,
+            String notes,
+            Long expectedVersion) {
+        if (trainerId == null || trainerId.isBlank()) {
+            throw new IllegalArgumentException("Идентификатор тренера обязателен");
+        }
+        String normalizedTrainerId = trainerId.trim();
+        String normalizedNotes = GymValidator.normalizeAndValidateNotes(notes);
+
+        BookingDetails snapshot = getBooking(bookingId);
+        findClientForUpdate(snapshot.clientId());
+
+        Trainer targetTrainer;
+        if (snapshot.trainerId().equals(normalizedTrainerId)) {
+            targetTrainer = findTrainerForUpdate(normalizedTrainerId);
+        } else if (snapshot.trainerId().compareTo(normalizedTrainerId) < 0) {
+            findTrainerForUpdate(snapshot.trainerId());
+            targetTrainer = findTrainerForUpdate(normalizedTrainerId);
+        } else {
+            targetTrainer = findTrainerForUpdate(normalizedTrainerId);
+            findTrainerForUpdate(snapshot.trainerId());
+        }
+
+        BookingDetails current = repository.findBookingForUpdate(bookingId)
+                .orElseThrow(() -> new NotFoundException("Запись не найдена"));
+        if (!current.trainerId().equals(snapshot.trainerId())) {
+            throw new BusinessRuleException(
+                    "Конфликт параллельного изменения: запись была перенесена другим запросом");
+        }
+        if (expectedVersion != null && current.version() != expectedVersion) {
+            throw new BusinessRuleException(
+                    "Конфликт версий: запись была изменена другим запросом");
+        }
+
+        if (!current.trainerId().equals(normalizedTrainerId)) {
+            if (!targetTrainer.active()) {
+                throw new BusinessRuleException(
+                        "Целевой тренер неактивен и не принимает новые записи");
+            }
+            if (repository.hasBooking(current.clientId(), normalizedTrainerId)) {
                 throw new BusinessRuleException("Клиент уже записан к этому тренеру");
             }
-
-            int trainerBookings = repository.countBookingsForTrainer(trainerId);
-            if (trainerBookings >= trainer.maxCapacity()) {
+            int trainerBookings = repository.countBookingsForTrainer(normalizedTrainerId);
+            if (trainerBookings >= targetTrainer.maxCapacity()) {
                 throw new BusinessRuleException("У тренера нет свободных мест");
             }
-
-            int clientBookings = repository.countBookingsForClient(clientId);
-            if (clientBookings >= client.type().getLimit()) {
-                throw new BusinessRuleException(
-                        "Исчерпан лимит записей по абонементу " + client.type());
-            }
-
-            repository.addBooking(clientId, trainerId);
-        });
-    }
-
-    private Trainer findTrainer(String id) {
-        Trainer trainer = repository.findTrainer(id);
-        if (trainer == null) {
-            throw new NotFoundException("Тренер не найден");
         }
-        return trainer;
+
+        return repository.updateBooking(bookingId, normalizedTrainerId, normalizedNotes);
     }
 
-    private Client findClient(String id) {
-        Client client = repository.findClient(id);
-        if (client == null) {
-            throw new NotFoundException("Клиент не найден");
+    @Transactional
+    public void deleteBooking(String bookingId) {
+        if (!repository.deleteBooking(bookingId)) {
+            throw new NotFoundException("Запись не найдена");
         }
-        return client;
     }
 
-    private TrainerDetails toTrainerDetails(Trainer trainer) {
-        return TrainerDetails.from(trainer, repository.countBookingsForTrainer(trainer.id()));
+    @Transactional
+    public TransferBookingsResult transferBookings(String fromTrainerId, String toTrainerId) {
+        if (toTrainerId == null || toTrainerId.isBlank()) {
+            throw new IllegalArgumentException("Параметр toTrainerId обязателен");
+        }
+        String normalizedToId = toTrainerId.trim();
+        if (fromTrainerId.equals(normalizedToId)) {
+            throw new BusinessRuleException("Нельзя перенести записи к тому же самому тренеру");
+        }
+
+        Trainer fromTrainer;
+        Trainer toTrainer;
+        if (fromTrainerId.compareTo(normalizedToId) < 0) {
+            fromTrainer = findTrainerForUpdate(fromTrainerId);
+            toTrainer = findTrainerForUpdate(normalizedToId);
+        } else {
+            toTrainer = findTrainerForUpdate(normalizedToId);
+            fromTrainer = findTrainerForUpdate(fromTrainerId);
+        }
+
+        if (!toTrainer.active()) {
+            throw new BusinessRuleException("Целевой тренер неактивен и не может принять записи");
+        }
+
+        int sourceBookingsCount = repository.countBookingsForTrainer(fromTrainerId);
+        if (sourceBookingsCount == 0) {
+            throw new BusinessRuleException("У исходного тренера нет активных записей для переноса");
+        }
+
+        int targetBookingsCount = repository.countBookingsForTrainer(normalizedToId);
+        if (targetBookingsCount + sourceBookingsCount > toTrainer.maxCapacity()) {
+            throw new BusinessRuleException("У целевого тренера недостаточно свободных мест ("
+                    + (toTrainer.maxCapacity() - targetBookingsCount)
+                    + ") для переноса " + sourceBookingsCount + " записей");
+        }
+
+        List<String> conflictingClients = repository.findConflictingClientNamesForTransfer(
+                fromTrainerId, normalizedToId);
+        if (!conflictingClients.isEmpty()) {
+            throw new BusinessRuleException(
+                    "Перенос невозможен: клиент " + conflictingClients.getFirst()
+                            + " уже записан к целевому тренеру");
+        }
+
+        repository.updateTrainer(new Trainer(
+                fromTrainer.id(),
+                fromTrainer.name(),
+                fromTrainer.specialty(),
+                fromTrainer.maxCapacity(),
+                false,
+                fromTrainer.version()));
+
+        int transferredCount = repository.reassignBookings(fromTrainerId, normalizedToId);
+
+        return new TransferBookingsResult(
+                getTrainer(fromTrainerId),
+                getTrainer(normalizedToId),
+                transferredCount);
     }
 
-    private ClientDetails toClientDetails(Client client) {
-        return ClientDetails.from(client, repository.countBookingsForClient(client.id()));
+    private Trainer findTrainerForUpdate(String id) {
+        return repository.findTrainerForUpdate(id)
+                .orElseThrow(() -> new NotFoundException("Тренер не найден"));
+    }
+
+    private Client findClientForUpdate(String id) {
+        return repository.findClientForUpdate(id)
+                .orElseThrow(() -> new NotFoundException("Клиент не найден"));
     }
 
     private static String normalizeOptional(String value) {
