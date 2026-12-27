@@ -58,7 +58,6 @@ public class AccountRepository {
     }
 
     public boolean valid(Actor actor, boolean lock) {
-        // Shared until transaction completion. Disabling an account or revoking roles needs an exclusive lock.
         String sql = "select id from users where id = ? and enabled and security_version = ?"
                 + (lock ? " for share" : "");
         return !db.queryForList(sql, UUID.class, actor.id(), actor.securityVersion()).isEmpty();
@@ -99,7 +98,6 @@ public class AccountRepository {
     }
 
     public void lockAdminChanges() {
-        // Serialize rare changes to roles/status, including bootstrap and the last-admin check.
         db.queryForList("select pg_advisory_xact_lock(4210, 4)");
     }
 

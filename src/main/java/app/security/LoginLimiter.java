@@ -4,7 +4,6 @@ import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-// Bounded per-instance window. Count attempts before password hashing, including overlapping requests.
 final class LoginLimiter {
     private record Window(long until, int attempts) {
     }

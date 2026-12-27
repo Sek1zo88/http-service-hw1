@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run against a disposable database. Every run registers new accounts.
 set -euo pipefail
 umask 077
 : "${ADMIN_USERNAME:?Set ADMIN_USERNAME}" "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}"
@@ -13,7 +12,6 @@ response="$work/response"
 run=$(openssl rand -hex 5)
 password=$(openssl rand -hex 16)
 
-# One cookie jar and CSRF token per account. Never echo credentials or cookies.
 request() {
   local who=$1 method=$2 path=$3 expected=$4
   shift 4

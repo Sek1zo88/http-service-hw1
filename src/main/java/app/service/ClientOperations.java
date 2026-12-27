@@ -101,7 +101,6 @@ class ClientOperations extends ResourceLocks {
         findClientForUpdate(id);
         List<String> trainerIds = repository.findTrainerIdsForClient(id);
         trainerIds.stream().sorted().forEach(this::findTrainerForUpdate);
-        // Массовый перенос может сменить тренера, пока мы ждём его блокировку.
         requireUnchangedParticipants(trainerIds, repository.findTrainerIdsForClient(id));
         repository.deleteClient(id);
     }

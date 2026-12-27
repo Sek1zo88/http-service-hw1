@@ -1,4 +1,3 @@
--- Spring Session JDBC (PostgreSQL)
 CREATE TABLE spring_session (
     primary_id CHAR(36) PRIMARY KEY,
     session_id CHAR(36) NOT NULL UNIQUE,

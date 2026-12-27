@@ -276,7 +276,6 @@ class AccessApiTest extends PostgresTest {
         }
     }
 
-    // Synchronize on the actual database wait, independent of HTTP scheduling.
     private void awaitBlockedWriter() {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         while (System.nanoTime() < deadline) {

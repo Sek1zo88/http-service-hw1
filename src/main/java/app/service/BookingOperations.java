@@ -90,7 +90,6 @@ class BookingOperations extends ResourceLocks {
 
         BookingParticipants snapshot = getBookingParticipants(bookingId);
         if (snapshot.trainerId().equals(normalizedTrainerId)) {
-            // При изменении одной заметки конфликт записи обнаружит @Version.
             checkBookingSnapshot(snapshot, getBooking(bookingId), expectedVersion);
             return repository.updateBooking(bookingId, normalizedTrainerId, normalizedNotes);
         }

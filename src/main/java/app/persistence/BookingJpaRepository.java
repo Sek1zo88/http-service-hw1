@@ -15,7 +15,6 @@ import app.persistence.entity.TrainerEntity;
 import jakarta.persistence.LockModeType;
 
 public interface BookingJpaRepository extends JpaRepository<BookingEntity, String> {
-    // До захвата блокировок не загружаем сущности в контекст JPA.
     @Query("""
             select new app.domain.BookingParticipants(b.client.id, b.trainer.id)
             from BookingEntity b where b.id = :id

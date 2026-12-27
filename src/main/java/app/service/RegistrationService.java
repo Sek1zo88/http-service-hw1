@@ -48,7 +48,6 @@ public class RegistrationService {
         if (name.isBlank() || password.isBlank()) {
             throw new IllegalStateException("Для первого запуска задайте ADMIN_USERNAME и ADMIN_PASSWORD");
         }
-        // A duplicate login must abort bootstrap, never elevate a pre-existing account.
         UserResponse created = register(new RegisterRequest(name, password));
         accounts.grant(created.id(), Role.ADMIN);
     }

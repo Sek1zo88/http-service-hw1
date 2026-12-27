@@ -45,7 +45,6 @@ public class ClubQueries {
     }
 
     public BookingAccess booking(String id, boolean write) {
-        // Lock the client first. A concurrent owner transfer cannot commit before this write.
         return db.query("""
                 select c.owner_id, b.trainer_id, t.user_id from bookings b
                 join clients c on c.id = b.client_id join trainers t on t.id = b.trainer_id
@@ -85,7 +84,6 @@ public class ClubQueries {
     }
 
     public List<TrainerDetails> catalog(UUID viewer, String id, String specialty) {
-        // Aggregate over all bookings, but fetch personal information only for visible rows.
         String filter = id != null ? " where t.id = ?"
                 : specialty != null ? " where lower(t.specialty) = lower(?)" : "";
         Object[] args = filter.isEmpty() ? new Object[0] : new Object[] {id != null ? id : specialty};

@@ -66,7 +66,6 @@ public class BookingService {
     public CommentResponse addComment(String id, String body) {
         Actor actor = actors.current();
         var access = check(actor, id, Action.COMMENT, true);
-        // Bulk moves lock trainers without locking clients. Verify assignment after waiting.
         bookings.findTrainerForUpdate(access.trainerId());
         if (!club.booking(id, false).trainerId().equals(access.trainerId())) {
             throw new BusinessRuleException("Запись была перенесена");
