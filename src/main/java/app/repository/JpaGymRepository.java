@@ -8,6 +8,7 @@ import java.util.Optional;
 import org.springframework.stereotype.Repository;
 
 import app.domain.BookingDetails;
+import app.domain.BookingParticipants;
 import app.domain.Client;
 import app.domain.ClientBooking;
 import app.domain.ClientDetails;
@@ -176,6 +177,28 @@ public class JpaGymRepository implements GymRepository {
     }
 
     @Override
+    public Optional<BookingParticipants> findBookingParticipants(String bookingId) {
+        return bookingJpaRepository.findParticipants(bookingId);
+    }
+
+    @Override
+    public List<String> findTrainerIdsForClient(String clientId) {
+        return bookingJpaRepository.findTrainerIdsByClientId(clientId);
+    }
+
+    @Override
+    public List<String> findClientIdsForTrainer(String trainerId) {
+        return bookingJpaRepository.findClientIdsByTrainerId(trainerId);
+    }
+
+    @Override
+    public List<String> lockClientsForTrainer(String trainerId) {
+        return clientJpaRepository.findByTrainerForUpdate(trainerId).stream()
+                .map(ClientEntity::getId)
+                .toList();
+    }
+
+    @Override
     public Optional<BookingDetails> findBookingForUpdate(String bookingId) {
         return bookingJpaRepository.findByIdForUpdate(bookingId)
                 .map(JpaGymRepository::toBookingDetails);
@@ -191,7 +214,7 @@ public class JpaGymRepository implements GymRepository {
 
     @Override
     public BookingDetails updateBooking(String bookingId, String trainerId, String notes) {
-        BookingEntity booking = bookingJpaRepository.findByIdWithDetails(bookingId)
+        BookingEntity booking = bookingJpaRepository.findById(bookingId)
                 .orElseThrow(() -> new NotFoundException("Запись не найдена"));
         if (!booking.getTrainer().getId().equals(trainerId)) {
             TrainerEntity newTrainer = trainerJpaRepository.findById(trainerId)

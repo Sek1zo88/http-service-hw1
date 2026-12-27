@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import app.domain.BookingDetails;
+import app.domain.BookingParticipants;
 import app.domain.Client;
 import app.domain.ClientBooking;
 import app.domain.ClientDetails;
@@ -177,6 +178,33 @@ public class InMemoryGymRepository implements GymRepository {
     @Override
     public Optional<BookingDetails> findBookingDetails(String bookingId) {
         return Optional.ofNullable(bookings.get(bookingId)).map(this::toBookingDetails);
+    }
+
+    @Override
+    public Optional<BookingParticipants> findBookingParticipants(String bookingId) {
+        return Optional.ofNullable(bookings.get(bookingId))
+                .map(b -> new BookingParticipants(b.clientId(), b.trainerId()));
+    }
+
+    @Override
+    public List<String> findTrainerIdsForClient(String clientId) {
+        return bookings.values().stream()
+                .filter(b -> b.clientId().equals(clientId))
+                .map(StoredBooking::trainerId)
+                .toList();
+    }
+
+    @Override
+    public List<String> findClientIdsForTrainer(String trainerId) {
+        return bookings.values().stream()
+                .filter(b -> b.trainerId().equals(trainerId))
+                .map(StoredBooking::clientId)
+                .toList();
+    }
+
+    @Override
+    public List<String> lockClientsForTrainer(String trainerId) {
+        return findClientIdsForTrainer(trainerId);
     }
 
     @Override

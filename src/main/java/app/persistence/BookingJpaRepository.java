@@ -9,11 +9,25 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import app.domain.BookingParticipants;
 import app.persistence.entity.BookingEntity;
 import app.persistence.entity.TrainerEntity;
 import jakarta.persistence.LockModeType;
 
 public interface BookingJpaRepository extends JpaRepository<BookingEntity, String> {
+    // До захвата блокировок не загружаем сущности в контекст JPA.
+    @Query("""
+            select new app.domain.BookingParticipants(b.client.id, b.trainer.id)
+            from BookingEntity b where b.id = :id
+            """)
+    Optional<BookingParticipants> findParticipants(@Param("id") String id);
+
+    @Query("select b.trainer.id from BookingEntity b where b.client.id = :clientId")
+    List<String> findTrainerIdsByClientId(@Param("clientId") String clientId);
+
+    @Query("select b.client.id from BookingEntity b where b.trainer.id = :trainerId")
+    List<String> findClientIdsByTrainerId(@Param("trainerId") String trainerId);
+
     @Query("""
             select b from BookingEntity b
             join fetch b.client

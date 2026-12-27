@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 import app.domain.BookingDetails;
+import app.domain.BookingParticipants;
 import app.domain.Client;
 import app.domain.ClientDetails;
 import app.domain.ClientType;
@@ -48,6 +49,14 @@ public interface GymRepository {
             Instant createdAt);
 
     Optional<BookingDetails> findBookingDetails(String bookingId);
+
+    Optional<BookingParticipants> findBookingParticipants(String bookingId);
+
+    List<String> findTrainerIdsForClient(String clientId);
+
+    List<String> findClientIdsForTrainer(String trainerId);
+
+    List<String> lockClientsForTrainer(String trainerId);
 
     Optional<BookingDetails> findBookingForUpdate(String bookingId);
 

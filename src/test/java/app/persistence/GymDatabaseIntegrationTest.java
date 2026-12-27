@@ -18,16 +18,22 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import app.domain.BookingDetails;
@@ -39,6 +45,7 @@ import app.domain.TrainerDetails;
 import app.domain.TransferBookingsResult;
 import app.exception.BusinessRuleException;
 import app.exception.NotFoundException;
+import app.persistence.entity.BookingEntity;
 import app.repository.GymRepository;
 import app.service.GymService;
 import jakarta.persistence.EntityManagerFactory;
@@ -125,7 +132,7 @@ class GymDatabaseIntegrationTest {
     }
 
     @Test
-    void enforcesOptimisticLockingVersionInDatabase() {
+    void incrementsVersionsAndRejectsStaleExpectedVersions() {
         TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
         ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
         BookingDetails booking = gymService.bookSession(client.id(), trainer.id(), "Первая");
@@ -147,6 +154,164 @@ class GymDatabaseIntegrationTest {
         assertEquals(1L, updatedBooking.version());
         assertThrows(BusinessRuleException.class, () -> gymService.updateBooking(
                 booking.id(), trainer.id(), "Устаревшая заметка", 0L));
+    }
+
+    @Test
+    void optimisticLockRejectsStaleBookingFlushInAnotherPersistenceContext() {
+        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
+        String id = gymService.bookSession(client.id(), trainer.id()).id();
+
+        assertThrows(OptimisticLockingFailureException.class, () ->
+                transactionTemplate.executeWithoutResult(status -> {
+                    BookingEntity stale = bookingJpaRepository.findById(id).orElseThrow();
+                    inNewTransaction(() -> gymService.updateBooking(id, trainer.id(), "Сохранено"));
+                    stale.setNotes("Устаревшая заметка");
+                    bookingJpaRepository.flush();
+                }));
+
+        BookingDetails reloaded = gymService.getBooking(id);
+        assertEquals("Сохранено", reloaded.notes());
+        assertEquals(1L, reloaded.version());
+    }
+
+    @Test
+    void editingProfilesAndNotesDoesNotRequestPessimisticLocks() {
+        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
+        String id = gymService.bookSession(client.id(), trainer.id()).id();
+        clearInvocations(gymRepository);
+
+        gymService.updateTrainer(trainer.id(), new Trainer(null, "Иван", "Pilates", 1));
+        gymService.updateClient(client.id(), new Client(null, "Олег Петров", ClientType.BASIC));
+        gymService.updateBooking(id, trainer.id(), "Новая заметка");
+
+        verify(gymRepository, never()).findTrainerForUpdate(trainer.id());
+        verify(gymRepository, never()).findClientForUpdate(client.id());
+        verify(gymRepository, never()).findBookingForUpdate(id);
+    }
+
+    @Test
+    void deletingBookingHoldsBothParentLocksUntilCommit() {
+        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
+        String id = gymService.bookSession(client.id(), trainer.id()).id();
+
+        transactionTemplate.executeWithoutResult(status -> {
+            gymService.deleteBooking(id);
+            inNewTransaction(() -> {
+                assertClientLocked(client.id());
+                assertTrainerLocked(trainer.id());
+            });
+        });
+        assertEquals(0, gymService.getTrainer(trainer.id()).activeBookings());
+        assertEquals(0, gymService.getClient(client.id()).activeBookings());
+    }
+
+    @Test
+    void deletingClientLocksAllRelatedTrainersUntilCommit() {
+        TrainerDetails first = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        TrainerDetails second = gymService.createTrainer(new Trainer(null, "Анна", "Yoga", 1));
+        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.PREMIUM));
+        gymService.bookSession(client.id(), first.id());
+        gymService.bookSession(client.id(), second.id());
+
+        transactionTemplate.executeWithoutResult(status -> {
+            gymService.deleteClient(client.id());
+            inNewTransaction(() -> {
+                assertTrainerLocked(first.id());
+                assertTrainerLocked(second.id());
+            });
+        });
+        assertEquals(0, bookingJpaRepository.count());
+    }
+
+    @Test
+    void cannotBookForClientWhileDeletionIsUncommitted() {
+        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
+
+        transactionTemplate.executeWithoutResult(status -> {
+            gymService.deleteClient(client.id());
+            TransientDataAccessException failure = assertThrows(TransientDataAccessException.class,
+                    () -> inNewTransaction(() -> {
+                        jdbcTemplate.execute("set local lock_timeout = '200ms'");
+                        gymService.bookSession(client.id(), trainer.id());
+                    }));
+            assertTrue(failure instanceof PessimisticLockingFailureException
+                    || failure instanceof QueryTimeoutException);
+        });
+        assertThrows(NotFoundException.class, () -> gymService.getClient(client.id()));
+        assertEquals(0, gymService.getTrainer(trainer.id()).activeBookings());
+    }
+
+    @Test
+    void deletingTrainerLocksAffectedClientsUntilCommit() {
+        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 2));
+        ClientDetails first = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
+        ClientDetails second = gymService.createClient(new Client(null, "Мария", ClientType.BASIC));
+        gymService.bookSession(first.id(), trainer.id());
+        gymService.bookSession(second.id(), trainer.id());
+
+        transactionTemplate.executeWithoutResult(status -> {
+            gymService.deleteTrainer(trainer.id());
+            inNewTransaction(() -> {
+                assertClientLocked(first.id());
+                assertClientLocked(second.id());
+            });
+        });
+        assertEquals(0, bookingJpaRepository.count());
+    }
+
+    @Test
+    void deletingBookingRejectsConcurrentMoveAfterReadingParticipants() {
+        TrainerDetails source = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        TrainerDetails target = gymService.createTrainer(new Trainer(null, "Анна", "Yoga", 1));
+        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
+        String id = gymService.bookSession(client.id(), source.id()).id();
+
+        doAnswer(invocation -> {
+            Object snapshot = invocation.callRealMethod();
+            inNewTransaction(() -> gymService.updateBooking(id, target.id(), "Перенос"));
+            return snapshot;
+        }).doCallRealMethod().when(gymRepository).findBookingParticipants(id);
+
+        assertThrows(BusinessRuleException.class, () -> gymService.deleteBooking(id));
+        assertEquals(target.id(), gymService.getBooking(id).trainerId());
+        assertEquals(1, gymService.getClient(client.id()).activeBookings());
+    }
+
+    @Test
+    void deletingClientRejectsConcurrentBulkTransferWithoutDeletingBookings() {
+        TrainerDetails source = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        TrainerDetails target = gymService.createTrainer(new Trainer(null, "Анна", "Yoga", 1));
+        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
+        String id = gymService.bookSession(client.id(), source.id()).id();
+
+        doAnswer(invocation -> {
+            Object snapshot = invocation.callRealMethod();
+            inNewTransaction(() -> gymService.transferBookings(source.id(), target.id()));
+            return snapshot;
+        }).doCallRealMethod().when(gymRepository).findTrainerIdsForClient(client.id());
+
+        assertThrows(BusinessRuleException.class, () -> gymService.deleteClient(client.id()));
+        assertEquals(target.id(), gymService.getBooking(id).trainerId());
+        assertEquals(1, gymService.getClient(client.id()).activeBookings());
+    }
+
+    @Test
+    void deletingTrainerRejectsNewBookingAfterLockingOriginalClients() {
+        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
+        doAnswer(invocation -> {
+            Object snapshot = invocation.callRealMethod();
+            inNewTransaction(() -> gymService.bookSession(client.id(), trainer.id()));
+            return snapshot;
+        }).when(gymRepository).lockClientsForTrainer(trainer.id());
+
+        assertThrows(BusinessRuleException.class, () -> gymService.deleteTrainer(trainer.id()));
+        assertEquals(1, gymService.getTrainer(trainer.id()).activeBookings());
+        assertEquals(1, gymService.getClient(client.id()).activeBookings());
     }
 
     @Test
@@ -316,7 +481,7 @@ class GymDatabaseIntegrationTest {
             TransientDataAccessException exception = assertThrows(
                     TransientDataAccessException.class,
                     () -> gymService.updateTrainer(
-                            trainer.id(), new Trainer(null, "Иван 2", "Crossfit", 2)));
+                            trainer.id(), new Trainer(null, "Иван 2", "Crossfit", 3)));
             assertTrue(exception instanceof PessimisticLockingFailureException
                             || exception instanceof QueryTimeoutException,
                     "Ожидалась ошибка блокировки или таймаута, получено: " + exception.getClass());
@@ -374,6 +539,22 @@ class GymDatabaseIntegrationTest {
         assertEquals(count, filteredClients.size());
         assertEquals(1, stats.getPrepareStatementCount(),
                 "Фильтрация списка клиентов со связями должна выполнять 1 SQL-запрос");
+    }
+
+    private void inNewTransaction(Runnable action) {
+        TransactionTemplate independent = new TransactionTemplate(transactionTemplate.getTransactionManager());
+        independent.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        independent.executeWithoutResult(status -> action.run());
+    }
+
+    private void assertClientLocked(String id) {
+        assertTrue(jdbcTemplate.queryForList(
+                "select id from clients where id = ? for update skip locked", String.class, id).isEmpty());
+    }
+
+    private void assertTrainerLocked(String id) {
+        assertTrue(jdbcTemplate.queryForList(
+                "select id from trainers where id = ? for update skip locked", String.class, id).isEmpty());
     }
 
     private static void await(CountDownLatch latch) {

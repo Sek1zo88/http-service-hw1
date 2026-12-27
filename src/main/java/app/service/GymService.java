@@ -4,12 +4,14 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import app.domain.BookingDetails;
+import app.domain.BookingParticipants;
 import app.domain.Client;
 import app.domain.ClientDetails;
 import app.domain.ClientType;
@@ -68,23 +70,30 @@ public class GymService {
             Long expectedVersion) {
         GymValidator.validateTrainer(updated);
 
-        Trainer existing = findTrainerForUpdate(id);
+        Trainer existing = repository.findTrainer(id)
+                .orElseThrow(() -> new NotFoundException("Тренер не найден"));
+        boolean changesAvailability = updated.maxCapacity() != existing.maxCapacity()
+                || (activeOverride != null && activeOverride != existing.active());
+        if (changesAvailability) {
+            existing = findTrainerForUpdate(id);
+        }
         if (expectedVersion != null && existing.version() != expectedVersion) {
             throw new BusinessRuleException(
                     "Конфликт версий: данные тренера были изменены другим запросом");
         }
 
-        int activeBookings = repository.countBookingsForTrainer(id);
-        if (updated.maxCapacity() < activeBookings) {
-            throw new BusinessRuleException("Новая вместимость (" + updated.maxCapacity()
-                    + ") не может быть меньше текущего числа записей (" + activeBookings + ")");
-        }
-
         boolean newActive = activeOverride != null ? activeOverride : existing.active();
-        if (!newActive && activeBookings > 0) {
-            throw new BusinessRuleException(
-                    "Нельзя деактивировать тренера с активными записями (" + activeBookings
-                            + "). Сначала перенесите или отмените записи");
+        if (changesAvailability) {
+            int activeBookings = repository.countBookingsForTrainer(id);
+            if (updated.maxCapacity() < activeBookings) {
+                throw new BusinessRuleException("Новая вместимость (" + updated.maxCapacity()
+                        + ") не может быть меньше текущего числа записей (" + activeBookings + ")");
+            }
+            if (!newActive && activeBookings > 0) {
+                throw new BusinessRuleException(
+                        "Нельзя деактивировать тренера с активными записями (" + activeBookings
+                                + "). Сначала перенесите или отмените записи");
+            }
         }
 
         repository.updateTrainer(new Trainer(
@@ -99,7 +108,9 @@ public class GymService {
 
     @Transactional
     public void deleteTrainer(String id) {
+        List<String> lockedClients = repository.lockClientsForTrainer(id);
         findTrainerForUpdate(id);
+        requireUnchangedParticipants(lockedClients, repository.findClientIdsForTrainer(id));
         repository.deleteTrainer(id);
     }
 
@@ -145,18 +156,25 @@ public class GymService {
     public ClientDetails updateClient(String id, Client updated, Long expectedVersion) {
         GymValidator.validateClient(updated);
 
-        Client existing = findClientForUpdate(id);
+        Client existing = repository.findClient(id)
+                .orElseThrow(() -> new NotFoundException("Клиент не найден"));
+        boolean changesType = updated.type() != existing.type();
+        if (changesType) {
+            existing = findClientForUpdate(id);
+        }
         if (expectedVersion != null && existing.version() != expectedVersion) {
             throw new BusinessRuleException(
                     "Конфликт версий: данные клиента были изменены другим запросом");
         }
 
-        int activeBookings = repository.countBookingsForClient(id);
-        int newLimit = updated.type().getLimit();
-        if (activeBookings > newLimit) {
-            throw new BusinessRuleException("Смена абонемента на " + updated.type()
-                    + " невозможна: у клиента уже " + activeBookings
-                    + " записей (лимит " + newLimit + ")");
+        if (changesType) {
+            int activeBookings = repository.countBookingsForClient(id);
+            int newLimit = updated.type().getLimit();
+            if (activeBookings > newLimit) {
+                throw new BusinessRuleException("Смена абонемента на " + updated.type()
+                        + " невозможна: у клиента уже " + activeBookings
+                        + " записей (лимит " + newLimit + ")");
+            }
         }
 
         repository.updateClient(new Client(
@@ -170,6 +188,10 @@ public class GymService {
     @Transactional
     public void deleteClient(String id) {
         findClientForUpdate(id);
+        List<String> trainerIds = repository.findTrainerIdsForClient(id);
+        trainerIds.stream().sorted().forEach(this::findTrainerForUpdate);
+        // Массовый перенос может сменить тренера, пока мы ждём его блокировку.
+        requireUnchangedParticipants(trainerIds, repository.findTrainerIdsForClient(id));
         repository.deleteClient(id);
     }
 
@@ -239,43 +261,26 @@ public class GymService {
         String normalizedTrainerId = trainerId.trim();
         String normalizedNotes = GymValidator.normalizeAndValidateNotes(notes);
 
-        BookingDetails snapshot = getBooking(bookingId);
-        findClientForUpdate(snapshot.clientId());
-
-        Trainer targetTrainer;
+        BookingParticipants snapshot = getBookingParticipants(bookingId);
         if (snapshot.trainerId().equals(normalizedTrainerId)) {
-            targetTrainer = findTrainerForUpdate(normalizedTrainerId);
-        } else if (snapshot.trainerId().compareTo(normalizedTrainerId) < 0) {
-            findTrainerForUpdate(snapshot.trainerId());
-            targetTrainer = findTrainerForUpdate(normalizedTrainerId);
-        } else {
-            targetTrainer = findTrainerForUpdate(normalizedTrainerId);
-            findTrainerForUpdate(snapshot.trainerId());
+            // При изменении одной заметки конфликт записи обнаружит @Version.
+            checkBookingSnapshot(snapshot, getBooking(bookingId), expectedVersion);
+            return repository.updateBooking(bookingId, normalizedTrainerId, normalizedNotes);
         }
 
-        BookingDetails current = repository.findBookingForUpdate(bookingId)
-                .orElseThrow(() -> new NotFoundException("Запись не найдена"));
-        if (!current.trainerId().equals(snapshot.trainerId())) {
-            throw new BusinessRuleException(
-                    "Конфликт параллельного изменения: запись была перенесена другим запросом");
-        }
-        if (expectedVersion != null && current.version() != expectedVersion) {
-            throw new BusinessRuleException(
-                    "Конфликт версий: запись была изменена другим запросом");
-        }
+        findClientForUpdate(snapshot.clientId());
+        Trainer targetTrainer = lockTrainerPair(snapshot.trainerId(), normalizedTrainerId).target();
+        checkBookingSnapshot(snapshot, findBookingForUpdate(bookingId), expectedVersion);
 
-        if (!current.trainerId().equals(normalizedTrainerId)) {
-            if (!targetTrainer.active()) {
-                throw new BusinessRuleException(
-                        "Целевой тренер неактивен и не принимает новые записи");
-            }
-            if (repository.hasBooking(current.clientId(), normalizedTrainerId)) {
-                throw new BusinessRuleException("Клиент уже записан к этому тренеру");
-            }
-            int trainerBookings = repository.countBookingsForTrainer(normalizedTrainerId);
-            if (trainerBookings >= targetTrainer.maxCapacity()) {
-                throw new BusinessRuleException("У тренера нет свободных мест");
-            }
+        if (!targetTrainer.active()) {
+            throw new BusinessRuleException(
+                    "Целевой тренер неактивен и не принимает новые записи");
+        }
+        if (repository.hasBooking(snapshot.clientId(), normalizedTrainerId)) {
+            throw new BusinessRuleException("Клиент уже записан к этому тренеру");
+        }
+        if (repository.countBookingsForTrainer(normalizedTrainerId) >= targetTrainer.maxCapacity()) {
+            throw new BusinessRuleException("У тренера нет свободных мест");
         }
 
         return repository.updateBooking(bookingId, normalizedTrainerId, normalizedNotes);
@@ -283,6 +288,10 @@ public class GymService {
 
     @Transactional
     public void deleteBooking(String bookingId) {
+        BookingParticipants snapshot = getBookingParticipants(bookingId);
+        findClientForUpdate(snapshot.clientId());
+        findTrainerForUpdate(snapshot.trainerId());
+        checkBookingSnapshot(snapshot, findBookingForUpdate(bookingId), null);
         if (!repository.deleteBooking(bookingId)) {
             throw new NotFoundException("Запись не найдена");
         }
@@ -298,15 +307,9 @@ public class GymService {
             throw new BusinessRuleException("Нельзя перенести записи к тому же самому тренеру");
         }
 
-        Trainer fromTrainer;
-        Trainer toTrainer;
-        if (fromTrainerId.compareTo(normalizedToId) < 0) {
-            fromTrainer = findTrainerForUpdate(fromTrainerId);
-            toTrainer = findTrainerForUpdate(normalizedToId);
-        } else {
-            toTrainer = findTrainerForUpdate(normalizedToId);
-            fromTrainer = findTrainerForUpdate(fromTrainerId);
-        }
+        TrainerPair trainers = lockTrainerPair(fromTrainerId, normalizedToId);
+        Trainer fromTrainer = trainers.source();
+        Trainer toTrainer = trainers.target();
 
         if (!toTrainer.active()) {
             throw new BusinessRuleException("Целевой тренер неактивен и не может принять записи");
@@ -346,6 +349,46 @@ public class GymService {
                 getTrainer(fromTrainerId),
                 getTrainer(normalizedToId),
                 transferredCount);
+    }
+
+    private record TrainerPair(Trainer source, Trainer target) {
+    }
+
+    private TrainerPair lockTrainerPair(String sourceId, String targetId) {
+        if (sourceId.compareTo(targetId) < 0) {
+            return new TrainerPair(findTrainerForUpdate(sourceId), findTrainerForUpdate(targetId));
+        }
+        Trainer target = findTrainerForUpdate(targetId);
+        return new TrainerPair(findTrainerForUpdate(sourceId), target);
+    }
+
+    private BookingParticipants getBookingParticipants(String bookingId) {
+        return repository.findBookingParticipants(bookingId)
+                .orElseThrow(() -> new NotFoundException("Запись не найдена"));
+    }
+
+    private BookingDetails findBookingForUpdate(String bookingId) {
+        return repository.findBookingForUpdate(bookingId)
+                .orElseThrow(() -> new NotFoundException("Запись не найдена"));
+    }
+
+    private static void checkBookingSnapshot(
+            BookingParticipants snapshot, BookingDetails current, Long expectedVersion) {
+        if (!current.clientId().equals(snapshot.clientId())
+                || !current.trainerId().equals(snapshot.trainerId())) {
+            throw new BusinessRuleException(
+                    "Конфликт параллельного изменения: запись была перенесена другим запросом");
+        }
+        if (expectedVersion != null && current.version() != expectedVersion) {
+            throw new BusinessRuleException(
+                    "Конфликт версий: запись была изменена другим запросом");
+        }
+    }
+
+    private static void requireUnchangedParticipants(List<String> locked, List<String> current) {
+        if (!Set.copyOf(locked).equals(Set.copyOf(current))) {
+            throw new BusinessRuleException("Состав записей изменился, повторите удаление");
+        }
     }
 
     private Trainer findTrainerForUpdate(String id) {

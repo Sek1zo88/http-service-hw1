@@ -18,6 +18,15 @@ public interface ClientJpaRepository extends JpaRepository<ClientEntity, String>
     @Query("select c from ClientEntity c where c.id = :id")
     Optional<ClientEntity> findByIdForUpdate(@Param("id") String id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select c from ClientEntity c
+            where exists (select 1 from BookingEntity b
+                          where b.client = c and b.trainer.id = :trainerId)
+            order by c.id
+            """)
+    List<ClientEntity> findByTrainerForUpdate(@Param("trainerId") String trainerId);
+
     @Query("""
             select c from ClientEntity c
             left join fetch c.bookings b
