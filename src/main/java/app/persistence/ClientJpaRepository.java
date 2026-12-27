@@ -52,6 +52,21 @@ public interface ClientJpaRepository extends JpaRepository<ClientEntity, String>
             """)
     List<ClientEntity> findAllByTypeWithBookings(@Param("type") ClientType type);
 
+    @Query("""
+            select c from ClientEntity c
+            left join fetch c.bookings b left join fetch b.trainer
+            where c.ownerId = :owner and (:type is null or c.type = :type)
+            order by c.name, c.id
+            """)
+    List<ClientEntity> findOwned(@Param("owner") java.util.UUID owner, @Param("type") ClientType type);
+
+    @Query("""
+            select c from ClientEntity c
+            left join fetch c.bookings b left join fetch b.trainer
+            where c.ownerId is null order by c.name, c.id
+            """)
+    List<ClientEntity> findUnassigned();
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("delete from ClientEntity c where c.id = :id")
     int deleteByIdDirect(@Param("id") String id);

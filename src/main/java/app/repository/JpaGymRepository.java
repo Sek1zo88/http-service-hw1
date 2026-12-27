@@ -286,7 +286,7 @@ public class JpaGymRepository implements GymRepository {
         return TrainerDetails.from(toTrainer(entity), bookings);
     }
 
-    private static ClientDetails toClientDetails(ClientEntity entity) {
+    public static ClientDetails toClientDetails(ClientEntity entity) {
         List<ClientBooking> bookings = entity.getBookings().stream()
                 .sorted(BOOKING_ORDER)
                 .map(booking -> new ClientBooking(

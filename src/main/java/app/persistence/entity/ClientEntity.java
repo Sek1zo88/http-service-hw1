@@ -28,6 +28,9 @@ public class ClientEntity {
     @Column(nullable = false, length = 20)
     private ClientType type;
 
+    @Column(name = "owner_id", insertable = false, updatable = false)
+    private java.util.UUID ownerId;
+
     @Version
     @Column(nullable = false)
     private long version;
