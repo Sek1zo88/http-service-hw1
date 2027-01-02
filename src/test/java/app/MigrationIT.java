@@ -8,7 +8,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class MigrationTest {
+class MigrationIT {
     @Test
     void upgradingPopulatedV3PreservesLinksAndVersionsAndAllowsAssignment() {
         try (var postgres = new PostgreSQLContainer("postgres:18")) {
