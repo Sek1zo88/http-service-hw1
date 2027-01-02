@@ -6,32 +6,39 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
-class AccessApiTest extends PostgresTest {
+class AccessApiIT extends AbstractPostgresIT {
+    private static final AtomicLong LOGIN_TIME = new AtomicLong();
+
+    @MockitoBean(enforceOverride = true) Clock loginClock;
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
     @Autowired JdbcTemplate db;
@@ -42,6 +49,11 @@ class AccessApiTest extends PostgresTest {
     private static final String PASSWORD = "local-test-password";
     private static final String CLIENT = "{\"name\":\"Private Name\",\"type\":\"BASIC\"}";
     private static final String TRAINER = "{\"name\":\"Ivan\",\"specialty\":\"Yoga\",\"maxCapacity\":3}";
+
+    @BeforeEach
+    void startLoginWindow() {
+        when(loginClock.millis()).thenReturn(LOGIN_TIME.addAndGet(TimeUnit.MINUTES.toMillis(1)));
+    }
 
     private class Session implements AutoCloseable {
         final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
@@ -113,11 +125,25 @@ class AccessApiTest extends PostgresTest {
     }
 
     @Test
+    void loginLimitExpiresAfterOneMinute(@Value("${gym.login.max-attempts}") int limit) throws Exception {
+        try (Session user = new Session()) {
+            user.csrf();
+            String body = "username=" + ADMIN_NAME + "&password=incorrect";
+            for (int i = 0; i < limit; i++) {
+                user.call(401, "POST", "/auth/login", body);
+            }
+            user.call(429, "POST", "/auth/login", body);
+            startLoginWindow();
+            user.login(ADMIN_NAME, ADMIN_PASSWORD);
+        }
+    }
+
+    @Test
     void loginLogoutDuplicateAndRegistrationFields() throws Exception {
         try (Session user = new Session()) {
             user.csrf();
             user.call(400, "POST", "/auth/register", registration("forbidden-role").replace("}", ",\"role\":\"ADMIN\"}"));
-            user.call(401, "POST", "/auth/login", "username=test-admin&password=incorrect");
+            user.call(401, "POST", "/auth/login", "username=" + ADMIN_NAME + "&password=incorrect");
             user.register();
             user.call(409, "POST", "/auth/register", registration(user.username.toUpperCase(java.util.Locale.ROOT)));
             assertTrue(db.queryForObject("select password_hash from users where username=?", String.class,
@@ -130,7 +156,7 @@ class AccessApiTest extends PostgresTest {
     @Test
     void oldProfilesAreAdminOnlyUntilAssignmentAndDeletionUnlinksCoach() throws Exception {
         try (Session admin = new Session(); Session user = new Session()) {
-            admin.login("test-admin", "test-only-admin-password");
+            admin.login(ADMIN_NAME, ADMIN_PASSWORD);
             user.register();
             String client = UUID.randomUUID().toString();
             db.update("insert into clients(id, name, type) values (?, 'legacy', 'BASIC')", client);
@@ -170,7 +196,7 @@ class AccessApiTest extends PostgresTest {
     void ownersAndTrainersSeeOnlyTheirDataAndLoseAccessOnReassignment() throws Exception {
         try (Session admin = new Session(); Session alice = new Session(); Session bob = new Session();
                 Session coach = new Session(); Session other = new Session()) {
-            admin.login("test-admin", "test-only-admin-password");
+            admin.login(ADMIN_NAME, ADMIN_PASSWORD);
             alice.register();
             bob.register();
             coach.register();
@@ -302,7 +328,7 @@ class AccessApiTest extends PostgresTest {
     @Test
     void disablingAccountRevokesAllSessionsAndLastAdminIsProtected() throws Exception {
         try (Session admin = new Session(); Session a = new Session(); Session b = new Session()) {
-            admin.login("test-admin", "test-only-admin-password");
+            admin.login(ADMIN_NAME, ADMIN_PASSWORD);
             a.register();
             b.login(a.username, PASSWORD);
             String path = "/admin/users/" + a.id + "/status";

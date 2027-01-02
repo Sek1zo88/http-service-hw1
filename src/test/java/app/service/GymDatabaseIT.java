@@ -1,7 +1,6 @@
 package app.service;
 
 import app.persistence.BookingJpaRepository;
-import app.persistence.ClientJpaRepository;
 import app.persistence.TrainerJpaRepository;
 
 import java.util.ArrayList;
@@ -20,7 +19,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
@@ -35,7 +33,6 @@ import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -54,8 +51,7 @@ import app.repository.GymRepository;
 import jakarta.persistence.EntityManagerFactory;
 
 @SpringBootTest
-@ActiveProfiles("test")
-class GymDatabaseIntegrationTest extends app.PostgresTest {
+class GymDatabaseIT extends app.AbstractPostgresIT {
     @Autowired
     private ClientOperations clientOps;
     @Autowired
@@ -72,9 +68,6 @@ class GymDatabaseIntegrationTest extends app.PostgresTest {
     private BookingJpaRepository bookingJpaRepository;
 
     @Autowired
-    private ClientJpaRepository clientJpaRepository;
-
-    @Autowired
     private TrainerJpaRepository trainerJpaRepository;
 
     @Autowired
@@ -85,13 +78,6 @@ class GymDatabaseIntegrationTest extends app.PostgresTest {
 
     @Autowired
     private TransactionTemplate transactionTemplate;
-
-    @BeforeEach
-    void cleanDatabase() {
-        bookingJpaRepository.deleteAllInBatch();
-        clientJpaRepository.deleteAllInBatch();
-        trainerJpaRepository.deleteAllInBatch();
-    }
 
     @Test
     void createsOwnershipAndSecurityTables() {
@@ -442,7 +428,7 @@ class GymDatabaseIntegrationTest extends app.PostgresTest {
             List<Future<?>> futures = new ArrayList<>();
             for (ClientDetails client : clients) {
                 futures.add(executor.submit(() -> {
-                    await(start);
+                    await(start, "Booking workers did not receive the start signal");
                     try {
                         bookingOps.bookSession(client.id(), trainer.id());
                         successes.incrementAndGet();
@@ -454,7 +440,7 @@ class GymDatabaseIntegrationTest extends app.PostgresTest {
 
             start.countDown();
             for (Future<?> future : futures) {
-                future.get();
+                future.get(10, TimeUnit.SECONDS);
             }
         } finally {
             executor.shutdownNow();
@@ -477,11 +463,7 @@ class GymDatabaseIntegrationTest extends app.PostgresTest {
             holder = executor.submit(() -> transactionTemplate.executeWithoutResult(status -> {
                 trainerJpaRepository.findByIdForUpdate(trainer.id()).orElseThrow();
                 locked.countDown();
-                try {
-                    release.await(10, TimeUnit.SECONDS);
-                } catch (InterruptedException exception) {
-                    Thread.currentThread().interrupt();
-                }
+                await(release, "Trainer lock was not released in time");
             }));
 
             assertTrue(locked.await(5, TimeUnit.SECONDS));
@@ -495,10 +477,13 @@ class GymDatabaseIntegrationTest extends app.PostgresTest {
                     "Ожидалась ошибка блокировки или таймаута, получено: " + exception.getClass());
         } finally {
             release.countDown();
-            if (holder != null) {
-                holder.get(5, TimeUnit.SECONDS);
+            try {
+                if (holder != null) {
+                    holder.get(5, TimeUnit.SECONDS);
+                }
+            } finally {
+                executor.shutdownNow();
             }
-            executor.shutdownNow();
         }
     }
 
@@ -565,9 +550,9 @@ class GymDatabaseIntegrationTest extends app.PostgresTest {
                 "select id from trainers where id = ? for update skip locked", String.class, id).isEmpty());
     }
 
-    private static void await(CountDownLatch latch) {
+    private static void await(CountDownLatch latch, String message) {
         try {
-            latch.await();
+            assertTrue(latch.await(10, TimeUnit.SECONDS), message);
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
             throw new RuntimeException(exception);

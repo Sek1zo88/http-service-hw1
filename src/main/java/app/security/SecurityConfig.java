@@ -45,9 +45,17 @@ public class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain security(HttpSecurity http, AccountRepository accounts,
-            @Value("${gym.login.max-attempts}") int limit) throws Exception {
-        LoginLimiter limiter = new LoginLimiter(limit, Clock.systemUTC());
+    Clock loginClock() {
+        return Clock.systemUTC();
+    }
+
+    @Bean
+    LoginLimiter loginLimiter(@Value("${gym.login.max-attempts}") int limit, Clock loginClock) {
+        return new LoginLimiter(limit, loginClock);
+    }
+
+    @Bean
+    SecurityFilterChain security(HttpSecurity http, AccountRepository accounts, LoginLimiter limiter) throws Exception {
         http.requestCache(cache -> cache.disable())
                 .authorizeHttpRequests(routes -> routes
                         .dispatcherTypeMatchers(jakarta.servlet.DispatcherType.ERROR).permitAll()
