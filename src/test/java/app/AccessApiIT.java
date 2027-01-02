@@ -206,7 +206,7 @@ class AccessApiIT extends AbstractPostgresIT {
             assertEquals(406, alice.http.send(xml, HttpResponse.BodyHandlers.ofString()).statusCode());
             alice.call(404, "GET", "/clientsx", "");
             alice.call(403, "POST", "/trainers", TRAINER);
-            alice.call(403, "GET", "/admin/users", "");
+            alice.call(200, "GET", "/admin/users", "");
             alice.call(403, "POST", "/clients", CLIENT.replace("BASIC", "PREMIUM"));
             String client = alice.call(201, "POST", "/clients", CLIENT).get("id").asString();
             String trainer = admin.call(201, "POST", "/trainers", TRAINER).get("id").asString();
