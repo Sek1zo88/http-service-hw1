@@ -10,6 +10,7 @@ public record TrainerResponse(
         String specialty,
         int activeBookings,
         int maxCapacity,
+        int availableSlots,
         boolean active,
         long version,
         List<TrainerBookingResponse> bookings) {
@@ -21,6 +22,7 @@ public record TrainerResponse(
                 trainer.specialty(),
                 trainer.activeBookings(),
                 trainer.maxCapacity(),
+                trainer.active() ? trainer.maxCapacity() - trainer.activeBookings() : 0,
                 trainer.active(),
                 trainer.version(),
                 trainer.bookings().stream()

@@ -1,4 +1,8 @@
-package app.persistence;
+package app.service;
+
+import app.persistence.BookingJpaRepository;
+import app.persistence.ClientJpaRepository;
+import app.persistence.TrainerJpaRepository;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -47,14 +51,19 @@ import app.exception.BusinessRuleException;
 import app.exception.NotFoundException;
 import app.persistence.entity.BookingEntity;
 import app.repository.GymRepository;
-import app.service.GymService;
 import jakarta.persistence.EntityManagerFactory;
 
 @SpringBootTest
 @ActiveProfiles("test")
-class GymDatabaseIntegrationTest {
+class GymDatabaseIntegrationTest extends app.PostgresTest {
     @Autowired
-    private GymService gymService;
+    private ClientOperations clientOps;
+    @Autowired
+    private TrainerOperations trainerOps;
+    @Autowired
+    private TransferOperations transferOps;
+    @Autowired
+    private BookingOperations bookingOps;
 
     @MockitoSpyBean
     private GymRepository gymRepository;
@@ -85,106 +94,105 @@ class GymDatabaseIntegrationTest {
     }
 
     @Test
-    void appliesAllThreeFlywayMigrations() {
-        Integer appliedMigrations = jdbcTemplate.queryForObject(
-                "select count(*) from flyway_schema_history where success = true",
-                Integer.class);
-        assertEquals(3, appliedMigrations);
+    void createsOwnershipAndSecurityTables() {
+        for (String table : List.of("users", "user_roles", "spring_session", "trainer_comments", "audit_log")) {
+            assertNotNull(jdbcTemplate.queryForObject("select to_regclass(?)::text", String.class, table));
+        }
     }
 
     @Test
     void persistsUpdatesAndDeletesRelatedObjectsWithReferentialIntegrity() {
-        TrainerDetails first = gymService.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
-        TrainerDetails second = gymService.createTrainer(new Trainer(null, "Анна", "Yoga", 2));
-        ClientDetails firstClient = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
-        ClientDetails secondClient = gymService.createClient(new Client(null, "Мария", ClientType.PREMIUM));
+        TrainerDetails first = trainerOps.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
+        TrainerDetails second = trainerOps.createTrainer(new Trainer(null, "Анна", "Yoga", 2));
+        ClientDetails firstClient = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
+        ClientDetails secondClient = clientOps.createClient(new Client(null, "Мария", ClientType.PREMIUM));
 
-        BookingDetails booking = gymService.bookSession(firstClient.id(), first.id(), "Персональная");
-        BookingDetails reloaded = gymService.getBooking(booking.id());
+        BookingDetails booking = bookingOps.bookSession(firstClient.id(), first.id(), "Персональная");
+        BookingDetails reloaded = bookingOps.getBooking(booking.id());
         assertNotNull(booking.createdAt());
         assertEquals(booking.createdAt(), reloaded.createdAt());
         assertEquals("Персональная", reloaded.notes());
         assertEquals(0L, reloaded.version());
-        assertEquals(1, gymService.getTrainer(first.id()).activeBookings());
-        assertEquals(1, gymService.getClient(firstClient.id()).activeBookings());
+        assertEquals(1, trainerOps.getTrainer(first.id()).activeBookings());
+        assertEquals(1, clientOps.getClient(firstClient.id()).activeBookings());
 
-        BookingDetails updated = gymService.updateBooking(
+        BookingDetails updated = bookingOps.updateBooking(
                 booking.id(), second.id(), "Перевод на йогу", reloaded.version());
         assertEquals(second.id(), updated.trainerId());
         assertEquals("Перевод на йогу", updated.notes());
         assertEquals(1L, updated.version());
-        assertEquals(0, gymService.getTrainer(first.id()).activeBookings());
-        assertEquals(1, gymService.getTrainer(second.id()).activeBookings());
+        assertEquals(0, trainerOps.getTrainer(first.id()).activeBookings());
+        assertEquals(1, trainerOps.getTrainer(second.id()).activeBookings());
 
-        gymService.deleteBooking(booking.id());
-        assertThrows(NotFoundException.class, () -> gymService.getBooking(booking.id()));
-        assertEquals(0, gymService.getTrainer(second.id()).activeBookings());
-        assertEquals(0, gymService.getClient(firstClient.id()).activeBookings());
+        bookingOps.deleteBooking(booking.id());
+        assertThrows(NotFoundException.class, () -> bookingOps.getBooking(booking.id()));
+        assertEquals(0, trainerOps.getTrainer(second.id()).activeBookings());
+        assertEquals(0, clientOps.getClient(firstClient.id()).activeBookings());
 
-        gymService.bookSession(firstClient.id(), first.id(), "Снова к Ивану");
-        gymService.bookSession(secondClient.id(), first.id(), "Мария к Ивану");
-        gymService.deleteClient(firstClient.id());
-        assertEquals(1, gymService.getTrainer(first.id()).activeBookings());
+        bookingOps.bookSession(firstClient.id(), first.id(), "Снова к Ивану");
+        bookingOps.bookSession(secondClient.id(), first.id(), "Мария к Ивану");
+        clientOps.deleteClient(firstClient.id());
+        assertEquals(1, trainerOps.getTrainer(first.id()).activeBookings());
 
-        gymService.deleteTrainer(first.id());
-        assertEquals(0, gymService.getClient(secondClient.id()).activeBookings());
+        trainerOps.deleteTrainer(first.id());
+        assertEquals(0, clientOps.getClient(secondClient.id()).activeBookings());
         assertEquals(0, bookingJpaRepository.count());
     }
 
     @Test
     void incrementsVersionsAndRejectsStaleExpectedVersions() {
-        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
-        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
-        BookingDetails booking = gymService.bookSession(client.id(), trainer.id(), "Первая");
+        TrainerDetails trainer = trainerOps.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
+        ClientDetails client = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
+        BookingDetails booking = bookingOps.bookSession(client.id(), trainer.id(), "Первая");
 
-        TrainerDetails updatedTrainer = gymService.updateTrainer(
+        TrainerDetails updatedTrainer = trainerOps.updateTrainer(
                 trainer.id(), new Trainer(null, "Иван Петров", "Crossfit", 3), null, 0L);
         assertEquals(1L, updatedTrainer.version());
-        assertThrows(BusinessRuleException.class, () -> gymService.updateTrainer(
+        assertThrows(BusinessRuleException.class, () -> trainerOps.updateTrainer(
                 trainer.id(), new Trainer(null, "Устаревшее имя", "Crossfit", 3), null, 0L));
 
-        ClientDetails updatedClient = gymService.updateClient(
+        ClientDetails updatedClient = clientOps.updateClient(
                 client.id(), new Client(null, "Олег Сидоров", ClientType.PREMIUM), 0L);
         assertEquals(1L, updatedClient.version());
-        assertThrows(BusinessRuleException.class, () -> gymService.updateClient(
+        assertThrows(BusinessRuleException.class, () -> clientOps.updateClient(
                 client.id(), new Client(null, "Устаревший клиент", ClientType.PREMIUM), 0L));
 
-        BookingDetails updatedBooking = gymService.updateBooking(
+        BookingDetails updatedBooking = bookingOps.updateBooking(
                 booking.id(), trainer.id(), "Новая заметка", 0L);
         assertEquals(1L, updatedBooking.version());
-        assertThrows(BusinessRuleException.class, () -> gymService.updateBooking(
+        assertThrows(BusinessRuleException.class, () -> bookingOps.updateBooking(
                 booking.id(), trainer.id(), "Устаревшая заметка", 0L));
     }
 
     @Test
     void optimisticLockRejectsStaleBookingFlushInAnotherPersistenceContext() {
-        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
-        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
-        String id = gymService.bookSession(client.id(), trainer.id()).id();
+        TrainerDetails trainer = trainerOps.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        ClientDetails client = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
+        String id = bookingOps.bookSession(client.id(), trainer.id()).id();
 
         assertThrows(OptimisticLockingFailureException.class, () ->
                 transactionTemplate.executeWithoutResult(status -> {
                     BookingEntity stale = bookingJpaRepository.findById(id).orElseThrow();
-                    inNewTransaction(() -> gymService.updateBooking(id, trainer.id(), "Сохранено"));
+                    inNewTransaction(() -> bookingOps.updateBooking(id, trainer.id(), "Сохранено"));
                     stale.setNotes("Устаревшая заметка");
                     bookingJpaRepository.flush();
                 }));
 
-        BookingDetails reloaded = gymService.getBooking(id);
+        BookingDetails reloaded = bookingOps.getBooking(id);
         assertEquals("Сохранено", reloaded.notes());
         assertEquals(1L, reloaded.version());
     }
 
     @Test
     void editingProfilesAndNotesDoesNotRequestPessimisticLocks() {
-        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
-        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
-        String id = gymService.bookSession(client.id(), trainer.id()).id();
+        TrainerDetails trainer = trainerOps.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        ClientDetails client = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
+        String id = bookingOps.bookSession(client.id(), trainer.id()).id();
         clearInvocations(gymRepository);
 
-        gymService.updateTrainer(trainer.id(), new Trainer(null, "Иван", "Pilates", 1));
-        gymService.updateClient(client.id(), new Client(null, "Олег Петров", ClientType.BASIC));
-        gymService.updateBooking(id, trainer.id(), "Новая заметка");
+        trainerOps.updateTrainer(trainer.id(), new Trainer(null, "Иван", "Pilates", 1));
+        clientOps.updateClient(client.id(), new Client(null, "Олег Петров", ClientType.BASIC));
+        bookingOps.updateBooking(id, trainer.id(), "Новая заметка");
 
         verify(gymRepository, never()).findTrainerForUpdate(trainer.id());
         verify(gymRepository, never()).findClientForUpdate(client.id());
@@ -193,31 +201,31 @@ class GymDatabaseIntegrationTest {
 
     @Test
     void deletingBookingHoldsBothParentLocksUntilCommit() {
-        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
-        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
-        String id = gymService.bookSession(client.id(), trainer.id()).id();
+        TrainerDetails trainer = trainerOps.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        ClientDetails client = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
+        String id = bookingOps.bookSession(client.id(), trainer.id()).id();
 
         transactionTemplate.executeWithoutResult(status -> {
-            gymService.deleteBooking(id);
+            bookingOps.deleteBooking(id);
             inNewTransaction(() -> {
                 assertClientLocked(client.id());
                 assertTrainerLocked(trainer.id());
             });
         });
-        assertEquals(0, gymService.getTrainer(trainer.id()).activeBookings());
-        assertEquals(0, gymService.getClient(client.id()).activeBookings());
+        assertEquals(0, trainerOps.getTrainer(trainer.id()).activeBookings());
+        assertEquals(0, clientOps.getClient(client.id()).activeBookings());
     }
 
     @Test
     void deletingClientLocksAllRelatedTrainersUntilCommit() {
-        TrainerDetails first = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
-        TrainerDetails second = gymService.createTrainer(new Trainer(null, "Анна", "Yoga", 1));
-        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.PREMIUM));
-        gymService.bookSession(client.id(), first.id());
-        gymService.bookSession(client.id(), second.id());
+        TrainerDetails first = trainerOps.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        TrainerDetails second = trainerOps.createTrainer(new Trainer(null, "Анна", "Yoga", 1));
+        ClientDetails client = clientOps.createClient(new Client(null, "Олег", ClientType.PREMIUM));
+        bookingOps.bookSession(client.id(), first.id());
+        bookingOps.bookSession(client.id(), second.id());
 
         transactionTemplate.executeWithoutResult(status -> {
-            gymService.deleteClient(client.id());
+            clientOps.deleteClient(client.id());
             inNewTransaction(() -> {
                 assertTrainerLocked(first.id());
                 assertTrainerLocked(second.id());
@@ -228,33 +236,33 @@ class GymDatabaseIntegrationTest {
 
     @Test
     void cannotBookForClientWhileDeletionIsUncommitted() {
-        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
-        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
+        TrainerDetails trainer = trainerOps.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        ClientDetails client = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
 
         transactionTemplate.executeWithoutResult(status -> {
-            gymService.deleteClient(client.id());
+            clientOps.deleteClient(client.id());
             TransientDataAccessException failure = assertThrows(TransientDataAccessException.class,
                     () -> inNewTransaction(() -> {
                         jdbcTemplate.execute("set local lock_timeout = '200ms'");
-                        gymService.bookSession(client.id(), trainer.id());
+                        bookingOps.bookSession(client.id(), trainer.id());
                     }));
             assertTrue(failure instanceof PessimisticLockingFailureException
                     || failure instanceof QueryTimeoutException);
         });
-        assertThrows(NotFoundException.class, () -> gymService.getClient(client.id()));
-        assertEquals(0, gymService.getTrainer(trainer.id()).activeBookings());
+        assertThrows(NotFoundException.class, () -> clientOps.getClient(client.id()));
+        assertEquals(0, trainerOps.getTrainer(trainer.id()).activeBookings());
     }
 
     @Test
     void deletingTrainerLocksAffectedClientsUntilCommit() {
-        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 2));
-        ClientDetails first = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
-        ClientDetails second = gymService.createClient(new Client(null, "Мария", ClientType.BASIC));
-        gymService.bookSession(first.id(), trainer.id());
-        gymService.bookSession(second.id(), trainer.id());
+        TrainerDetails trainer = trainerOps.createTrainer(new Trainer(null, "Иван", "Yoga", 2));
+        ClientDetails first = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
+        ClientDetails second = clientOps.createClient(new Client(null, "Мария", ClientType.BASIC));
+        bookingOps.bookSession(first.id(), trainer.id());
+        bookingOps.bookSession(second.id(), trainer.id());
 
         transactionTemplate.executeWithoutResult(status -> {
-            gymService.deleteTrainer(trainer.id());
+            trainerOps.deleteTrainer(trainer.id());
             inNewTransaction(() -> {
                 assertClientLocked(first.id());
                 assertClientLocked(second.id());
@@ -265,60 +273,60 @@ class GymDatabaseIntegrationTest {
 
     @Test
     void deletingBookingRejectsConcurrentMoveAfterReadingParticipants() {
-        TrainerDetails source = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
-        TrainerDetails target = gymService.createTrainer(new Trainer(null, "Анна", "Yoga", 1));
-        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
-        String id = gymService.bookSession(client.id(), source.id()).id();
+        TrainerDetails source = trainerOps.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        TrainerDetails target = trainerOps.createTrainer(new Trainer(null, "Анна", "Yoga", 1));
+        ClientDetails client = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
+        String id = bookingOps.bookSession(client.id(), source.id()).id();
 
         doAnswer(invocation -> {
             Object snapshot = invocation.callRealMethod();
-            inNewTransaction(() -> gymService.updateBooking(id, target.id(), "Перенос"));
+            inNewTransaction(() -> bookingOps.updateBooking(id, target.id(), "Перенос"));
             return snapshot;
         }).doCallRealMethod().when(gymRepository).findBookingParticipants(id);
 
-        assertThrows(BusinessRuleException.class, () -> gymService.deleteBooking(id));
-        assertEquals(target.id(), gymService.getBooking(id).trainerId());
-        assertEquals(1, gymService.getClient(client.id()).activeBookings());
+        assertThrows(BusinessRuleException.class, () -> bookingOps.deleteBooking(id));
+        assertEquals(target.id(), bookingOps.getBooking(id).trainerId());
+        assertEquals(1, clientOps.getClient(client.id()).activeBookings());
     }
 
     @Test
     void deletingClientRejectsConcurrentBulkTransferWithoutDeletingBookings() {
-        TrainerDetails source = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
-        TrainerDetails target = gymService.createTrainer(new Trainer(null, "Анна", "Yoga", 1));
-        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
-        String id = gymService.bookSession(client.id(), source.id()).id();
+        TrainerDetails source = trainerOps.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        TrainerDetails target = trainerOps.createTrainer(new Trainer(null, "Анна", "Yoga", 1));
+        ClientDetails client = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
+        String id = bookingOps.bookSession(client.id(), source.id()).id();
 
         doAnswer(invocation -> {
             Object snapshot = invocation.callRealMethod();
-            inNewTransaction(() -> gymService.transferBookings(source.id(), target.id()));
+            inNewTransaction(() -> transferOps.transferBookings(source.id(), target.id()));
             return snapshot;
         }).doCallRealMethod().when(gymRepository).findTrainerIdsForClient(client.id());
 
-        assertThrows(BusinessRuleException.class, () -> gymService.deleteClient(client.id()));
-        assertEquals(target.id(), gymService.getBooking(id).trainerId());
-        assertEquals(1, gymService.getClient(client.id()).activeBookings());
+        assertThrows(BusinessRuleException.class, () -> clientOps.deleteClient(client.id()));
+        assertEquals(target.id(), bookingOps.getBooking(id).trainerId());
+        assertEquals(1, clientOps.getClient(client.id()).activeBookings());
     }
 
     @Test
     void deletingTrainerRejectsNewBookingAfterLockingOriginalClients() {
-        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
-        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
+        TrainerDetails trainer = trainerOps.createTrainer(new Trainer(null, "Иван", "Yoga", 1));
+        ClientDetails client = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
         doAnswer(invocation -> {
             Object snapshot = invocation.callRealMethod();
-            inNewTransaction(() -> gymService.bookSession(client.id(), trainer.id()));
+            inNewTransaction(() -> bookingOps.bookSession(client.id(), trainer.id()));
             return snapshot;
         }).when(gymRepository).lockClientsForTrainer(trainer.id());
 
-        assertThrows(BusinessRuleException.class, () -> gymService.deleteTrainer(trainer.id()));
-        assertEquals(1, gymService.getTrainer(trainer.id()).activeBookings());
-        assertEquals(1, gymService.getClient(client.id()).activeBookings());
+        assertThrows(BusinessRuleException.class, () -> trainerOps.deleteTrainer(trainer.id()));
+        assertEquals(1, trainerOps.getTrainer(trainer.id()).activeBookings());
+        assertEquals(1, clientOps.getClient(client.id()).activeBookings());
     }
 
     @Test
     void enforcesDatabaseConstraintsForForeignKeysUniquenessAndChecks() {
-        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
-        ClientDetails client = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
-        gymService.bookSession(client.id(), trainer.id(), "Первая");
+        TrainerDetails trainer = trainerOps.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
+        ClientDetails client = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
+        bookingOps.bookSession(client.id(), trainer.id(), "Первая");
 
         assertThrows(DataIntegrityViolationException.class, () -> jdbcTemplate.update(
                 "insert into bookings (id, client_id, trainer_id) values (?, ?, ?)",
@@ -340,21 +348,21 @@ class GymDatabaseIntegrationTest {
     @Test
     void transferBookingsCommitsAllRelatedChangesWithBulkUpdate() {
         int bookingsCount = 10;
-        TrainerDetails source = gymService.createTrainer(
+        TrainerDetails source = trainerOps.createTrainer(
                 new Trainer(null, "Иван", "Crossfit", bookingsCount));
-        TrainerDetails target = gymService.createTrainer(
+        TrainerDetails target = trainerOps.createTrainer(
                 new Trainer(null, "Анна", "Crossfit", bookingsCount + 2));
 
         for (int i = 0; i < bookingsCount; i++) {
-            ClientDetails client = gymService.createClient(
+            ClientDetails client = clientOps.createClient(
                     new Client(null, "Клиент " + i, ClientType.BASIC));
-            gymService.bookSession(client.id(), source.id(), "Запись " + i);
+            bookingOps.bookSession(client.id(), source.id(), "Запись " + i);
         }
 
         Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
         stats.clear();
 
-        TransferBookingsResult result = gymService.transferBookings(source.id(), target.id());
+        TransferBookingsResult result = transferOps.transferBookings(source.id(), target.id());
         long statementsCount = stats.getPrepareStatementCount();
 
         assertEquals(bookingsCount, result.transferredCount());
@@ -362,8 +370,8 @@ class GymDatabaseIntegrationTest {
                 "Массовый перенос 10 записей должен выполняться за константное число SQL-запросов, а было: "
                         + statementsCount);
 
-        TrainerDetails reloadedSource = gymService.getTrainer(source.id());
-        TrainerDetails reloadedTarget = gymService.getTrainer(target.id());
+        TrainerDetails reloadedSource = trainerOps.getTrainer(source.id());
+        TrainerDetails reloadedTarget = trainerOps.getTrainer(target.id());
         assertFalse(reloadedSource.active());
         assertEquals(0, reloadedSource.activeBookings());
         assertTrue(reloadedTarget.active());
@@ -372,20 +380,20 @@ class GymDatabaseIntegrationTest {
 
     @Test
     void transferBookingsLeavesNoPartialChangesOnBusinessRuleConflict() {
-        TrainerDetails source = gymService.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
-        TrainerDetails target = gymService.createTrainer(new Trainer(null, "Анна", "Crossfit", 3));
-        ClientDetails first = gymService.createClient(new Client(null, "Олег", ClientType.PREMIUM));
-        ClientDetails second = gymService.createClient(new Client(null, "Мария", ClientType.PREMIUM));
+        TrainerDetails source = trainerOps.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
+        TrainerDetails target = trainerOps.createTrainer(new Trainer(null, "Анна", "Crossfit", 3));
+        ClientDetails first = clientOps.createClient(new Client(null, "Олег", ClientType.PREMIUM));
+        ClientDetails second = clientOps.createClient(new Client(null, "Мария", ClientType.PREMIUM));
 
-        gymService.bookSession(first.id(), source.id());
-        gymService.bookSession(second.id(), source.id());
-        gymService.bookSession(second.id(), target.id());
+        bookingOps.bookSession(first.id(), source.id());
+        bookingOps.bookSession(second.id(), source.id());
+        bookingOps.bookSession(second.id(), target.id());
 
         assertThrows(BusinessRuleException.class,
-                () -> gymService.transferBookings(source.id(), target.id()));
+                () -> transferOps.transferBookings(source.id(), target.id()));
 
-        TrainerDetails reloadedSource = gymService.getTrainer(source.id());
-        TrainerDetails reloadedTarget = gymService.getTrainer(target.id());
+        TrainerDetails reloadedSource = trainerOps.getTrainer(source.id());
+        TrainerDetails reloadedTarget = trainerOps.getTrainer(target.id());
         assertTrue(reloadedSource.active());
         assertEquals(2, reloadedSource.activeBookings());
         assertEquals(1, reloadedTarget.activeBookings());
@@ -393,23 +401,23 @@ class GymDatabaseIntegrationTest {
 
     @Test
     void transferBookingsRollsBackFlushedTrainerChangeWhenBulkReassignFails() {
-        TrainerDetails source = gymService.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
-        TrainerDetails target = gymService.createTrainer(new Trainer(null, "Анна", "Crossfit", 3));
-        ClientDetails first = gymService.createClient(new Client(null, "Олег", ClientType.BASIC));
-        ClientDetails second = gymService.createClient(new Client(null, "Мария", ClientType.BASIC));
+        TrainerDetails source = trainerOps.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
+        TrainerDetails target = trainerOps.createTrainer(new Trainer(null, "Анна", "Crossfit", 3));
+        ClientDetails first = clientOps.createClient(new Client(null, "Олег", ClientType.BASIC));
+        ClientDetails second = clientOps.createClient(new Client(null, "Мария", ClientType.BASIC));
 
-        gymService.bookSession(first.id(), source.id(), "Запись 1");
-        gymService.bookSession(second.id(), source.id(), "Запись 2");
+        bookingOps.bookSession(first.id(), source.id(), "Запись 1");
+        bookingOps.bookSession(second.id(), source.id(), "Запись 2");
 
         doThrow(new RuntimeException("Simulated failure during bulk reassign"))
                 .when(gymRepository)
                 .reassignBookings(source.id(), target.id());
 
         assertThrows(RuntimeException.class,
-                () -> gymService.transferBookings(source.id(), target.id()));
+                () -> transferOps.transferBookings(source.id(), target.id()));
 
-        TrainerDetails reloadedSource = gymService.getTrainer(source.id());
-        TrainerDetails reloadedTarget = gymService.getTrainer(target.id());
+        TrainerDetails reloadedSource = trainerOps.getTrainer(source.id());
+        TrainerDetails reloadedTarget = trainerOps.getTrainer(target.id());
         assertTrue(reloadedSource.active(), "Откат должен вернуть active=true исходному тренеру");
         assertEquals(0L, reloadedSource.version(), "Откат должен вернуть исходную версию тренера");
         assertEquals(2, reloadedSource.activeBookings());
@@ -418,11 +426,11 @@ class GymDatabaseIntegrationTest {
 
     @Test
     void concurrentBookingsRespectTrainerCapacityInDatabase() throws Exception {
-        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Тренер", "Crossfit", 1));
+        TrainerDetails trainer = trainerOps.createTrainer(new Trainer(null, "Тренер", "Crossfit", 1));
         int threads = 8;
         List<ClientDetails> clients = new ArrayList<>();
         for (int i = 0; i < threads; i++) {
-            clients.add(gymService.createClient(new Client(null, "Клиент " + i, ClientType.BASIC)));
+            clients.add(clientOps.createClient(new Client(null, "Клиент " + i, ClientType.BASIC)));
         }
 
         ExecutorService executor = Executors.newFixedThreadPool(threads);
@@ -436,7 +444,7 @@ class GymDatabaseIntegrationTest {
                 futures.add(executor.submit(() -> {
                     await(start);
                     try {
-                        gymService.bookSession(client.id(), trainer.id());
+                        bookingOps.bookSession(client.id(), trainer.id());
                         successes.incrementAndGet();
                     } catch (BusinessRuleException expected) {
                         conflicts.incrementAndGet();
@@ -454,12 +462,12 @@ class GymDatabaseIntegrationTest {
 
         assertEquals(1, successes.get());
         assertEquals(threads - 1, conflicts.get());
-        assertEquals(1, gymService.getTrainer(trainer.id()).activeBookings());
+        assertEquals(1, trainerOps.getTrainer(trainer.id()).activeBookings());
     }
 
     @Test
     void pessimisticLockTimesOutWhenRowRemainsLocked() throws Exception {
-        TrainerDetails trainer = gymService.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
+        TrainerDetails trainer = trainerOps.createTrainer(new Trainer(null, "Иван", "Crossfit", 2));
         CountDownLatch locked = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
 
@@ -480,7 +488,7 @@ class GymDatabaseIntegrationTest {
 
             TransientDataAccessException exception = assertThrows(
                     TransientDataAccessException.class,
-                    () -> gymService.updateTrainer(
+                    () -> trainerOps.updateTrainer(
                             trainer.id(), new Trainer(null, "Иван 2", "Crossfit", 3)));
             assertTrue(exception instanceof PessimisticLockingFailureException
                             || exception instanceof QueryTimeoutException,
@@ -501,41 +509,41 @@ class GymDatabaseIntegrationTest {
         List<ClientDetails> clients = new ArrayList<>();
 
         for (int i = 0; i < count; i++) {
-            trainers.add(gymService.createTrainer(
+            trainers.add(trainerOps.createTrainer(
                     new Trainer(null, String.format("Тренер %02d", i), "Crossfit", 5)));
-            clients.add(gymService.createClient(
+            clients.add(clientOps.createClient(
                     new Client(null, String.format("Клиент %02d", i), ClientType.PREMIUM)));
         }
 
         for (int i = 0; i < count; i++) {
-            gymService.bookSession(clients.get(i).id(), trainers.get(i).id(), "Основная");
-            gymService.bookSession(clients.get(i).id(), trainers.get((i + 1) % count).id(), "Дополнительная");
+            bookingOps.bookSession(clients.get(i).id(), trainers.get(i).id(), "Основная");
+            bookingOps.bookSession(clients.get(i).id(), trainers.get((i + 1) % count).id(), "Дополнительная");
         }
 
         Statistics stats = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
 
         stats.clear();
-        List<TrainerDetails> loadedTrainers = gymService.getTrainers(null);
+        List<TrainerDetails> loadedTrainers = trainerOps.getTrainers(null);
         assertEquals(count, loadedTrainers.size());
         assertTrue(loadedTrainers.stream().allMatch(t -> t.bookings().size() == 2));
         assertEquals(1, stats.getPrepareStatementCount(),
                 "Загрузка списка тренеров со связями должна выполнять 1 SQL-запрос");
 
         stats.clear();
-        List<TrainerDetails> filteredTrainers = gymService.getTrainers("crossfit");
+        List<TrainerDetails> filteredTrainers = trainerOps.getTrainers("crossfit");
         assertEquals(count, filteredTrainers.size());
         assertEquals(1, stats.getPrepareStatementCount(),
                 "Фильтрация списка тренеров со связями должна выполнять 1 SQL-запрос");
 
         stats.clear();
-        List<ClientDetails> loadedClients = gymService.getClients(null);
+        List<ClientDetails> loadedClients = clientOps.getClients(null);
         assertEquals(count, loadedClients.size());
         assertTrue(loadedClients.stream().allMatch(c -> c.bookings().size() == 2));
         assertEquals(1, stats.getPrepareStatementCount(),
                 "Загрузка списка клиентов со связями должна выполнять 1 SQL-запрос");
 
         stats.clear();
-        List<ClientDetails> filteredClients = gymService.getClients("premium");
+        List<ClientDetails> filteredClients = clientOps.getClients("premium");
         assertEquals(count, filteredClients.size());
         assertEquals(1, stats.getPrepareStatementCount(),
                 "Фильтрация списка клиентов со связями должна выполнять 1 SQL-запрос");

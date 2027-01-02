@@ -18,34 +18,38 @@ import app.api.BookingRequest;
 import app.api.BookingResponse;
 import app.api.ClientRequest;
 import app.api.ClientResponse;
-import app.service.GymService;
+import app.service.BookingService;
+import app.service.ClientService;
+
 import jakarta.validation.Valid;
 
 @RestController
 @RequestMapping("/clients")
 public class ClientController {
-    private final GymService gymService;
+    private final ClientService clientService;
+    private final BookingService bookingService;
 
-    public ClientController(GymService gymService) {
-        this.gymService = gymService;
+    public ClientController(ClientService clientService, BookingService bookingService) {
+        this.bookingService = bookingService;
+        this.clientService = clientService;
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public ClientResponse create(@Valid @RequestBody ClientRequest request) {
-        return ClientResponse.from(gymService.createClient(request.toDomain()));
+        return ClientResponse.from(clientService.createClient(request.toDomain()));
     }
 
     @GetMapping
     public List<ClientResponse> getAll(@RequestParam(required = false) String type) {
-        return gymService.getClients(type).stream()
+        return clientService.getClients(type).stream()
                 .map(ClientResponse::from)
                 .toList();
     }
 
     @GetMapping("/{id}")
     public ClientResponse getById(@PathVariable String id) {
-        return ClientResponse.from(gymService.getClient(id));
+        return ClientResponse.from(clientService.getClient(id));
     }
 
     @PutMapping("/{id}")
@@ -53,13 +57,13 @@ public class ClientController {
             @PathVariable String id,
             @Valid @RequestBody ClientRequest request) {
         return ClientResponse.from(
-                gymService.updateClient(id, request.toDomain(), request.version()));
+                clientService.updateClient(id, request.toDomain(), request.version()));
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable String id) {
-        gymService.deleteClient(id);
+        clientService.deleteClient(id);
     }
 
     @PostMapping("/{id}/book")
@@ -69,6 +73,6 @@ public class ClientController {
             @RequestParam String trainerId,
             @Valid @RequestBody(required = false) BookingRequest request) {
         String notes = request != null ? request.notes() : "";
-        return BookingResponse.from(gymService.bookSession(id, trainerId, notes));
+        return BookingResponse.from(bookingService.bookSession(id, trainerId, notes));
     }
 }

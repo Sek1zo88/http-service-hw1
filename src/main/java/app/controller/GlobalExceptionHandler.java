@@ -3,6 +3,7 @@ package app.controller;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpMethod;
@@ -10,7 +11,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
-import org.springframework.orm.ObjectOptimisticLockingFailureException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -25,6 +28,7 @@ import app.api.ApiError;
 import app.exception.BusinessRuleException;
 import app.exception.NotFoundException;
 import app.exception.PayloadTooLargeException;
+
 import jakarta.persistence.OptimisticLockException;
 import jakarta.validation.ConstraintViolationException;
 
@@ -32,6 +36,21 @@ import jakarta.validation.ConstraintViolationException;
 public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
     private static final HttpStatusCode STATUS_PAYLOAD_TOO_LARGE = HttpStatusCode.valueOf(413);
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiError> forbidden() {
+        return error(HttpStatus.FORBIDDEN, "Доступ запрещён");
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ApiError> unauthenticated() {
+        return error(HttpStatus.UNAUTHORIZED, "Необходим вход");
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiError> invalidParameter() {
+        return error(HttpStatus.BAD_REQUEST, "Некорректный параметр");
+    }
 
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<ApiError> handleNotFound(NotFoundException exception) {
@@ -51,13 +70,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiError> handleDataIntegrityViolation(
             DataIntegrityViolationException exception) {
-        log.warn("Нарушение целостности данных: {}", exception.getMessage());
+        log.warn("Нарушение целостности данных");
         return error(HttpStatus.CONFLICT,
                 "Нарушение целостности данных или конфликт уникальности");
     }
 
     @ExceptionHandler({
-            ObjectOptimisticLockingFailureException.class,
+            OptimisticLockingFailureException.class,
             OptimisticLockException.class
     })
     public ResponseEntity<ApiError> handleOptimisticLock(Exception exception) {
@@ -141,8 +160,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(HttpMediaTypeNotAcceptableException.class)
     public ResponseEntity<ApiError> handleNotAcceptable() {
-        return error(HttpStatus.NOT_ACCEPTABLE,
-                "Неподдерживаемый формат ответа в заголовке Accept");
+        return ResponseEntity.status(HttpStatus.NOT_ACCEPTABLE)
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                .body(new ApiError("Неподдерживаемый формат ответа в заголовке Accept"));
     }
 
     @ExceptionHandler(Exception.class)
